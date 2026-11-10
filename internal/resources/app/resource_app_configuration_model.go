@@ -37,6 +37,8 @@ type appConfigurationConfig struct {
 	IdentityProviders   types.Object `tfsdk:"identity_providers"`
 	// AdditionalAccessTokenPayload is a Set because claim order is irrelevant (matches cidaas_app).
 	AdditionalAccessTokenPayload types.Set    `tfsdk:"additional_access_token_payload"`
+	ClientDisplayName            types.String `tfsdk:"client_display_name"`
+	ApplicationMetaData          types.Map    `tfsdk:"application_meta_data"`
 	Owner                        types.String `tfsdk:"owner"`
 
 	pkce                *pkceConfig
@@ -208,6 +210,18 @@ func (c *appConfigurationConfig) toModel(ctx context.Context) (client.AppConfigu
 	// PUT is a full replace: an omitted value is reset by app-srv. When unconfigured, the plan
 	// carries the prior state (UseStateForUnknown), so a value set outside Terraform is resent.
 	model.AdditionalAccessTokenPayload = util.SetToStrings(c.AdditionalAccessTokenPayload)
+	// Same keep-when-omitted handling (Optional+Computed with UseStateForUnknown).
+	model.ClientDisplayName = c.ClientDisplayName.ValueString()
+	if !c.ApplicationMetaData.IsNull() && !c.ApplicationMetaData.IsUnknown() {
+		meta := map[string]string{}
+		diags.Append(c.ApplicationMetaData.ElementsAs(ctx, &meta, false)...)
+		if len(meta) > 0 {
+			model.ApplicationMetadata = make(map[string]any, len(meta))
+			for k, v := range meta {
+				model.ApplicationMetadata[k] = v
+			}
+		}
+	}
 
 	if c.redirectURIs != nil {
 		model.RedirectURIs = redirectURIsToClient(c.redirectURIs)
@@ -330,6 +344,9 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 		UserSetupID:         stringOrNull(model.UserSetupID),
 		// Always known (empty when unset) so an explicit `[]` in config stays consistent after apply.
 		AdditionalAccessTokenPayload: util.SetValueOrEmpty(model.AdditionalAccessTokenPayload),
+		// Always known so an explicit "" / {} in config stays consistent after apply.
+		ClientDisplayName:   types.StringValue(model.ClientDisplayName),
+		ApplicationMetaData: stringEntriesMap(model.ApplicationMetadata),
 	}
 	secrets, d := clientSecretsList(model.ClientSecrets)
 	diags.Append(d...)

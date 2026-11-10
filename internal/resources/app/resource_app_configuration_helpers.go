@@ -2,7 +2,10 @@
 package app
 
 import (
+	"context"
+
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -127,10 +130,6 @@ func signingKeyConfigAttrTypes() map[string]attr.Type {
 	}
 }
 
-func emptyStringList() types.List {
-	return types.ListValueMust(types.StringType, []attr.Value{})
-}
-
 // stringListOrNull returns a null string list when values is nil (API omitted the field);
 // an empty non-nil slice becomes an empty list value.
 func stringListOrNull(values []string) types.List {
@@ -159,6 +158,54 @@ func pkceAttrTypes() map[string]attr.Type {
 	return map[string]attr.Type{
 		"require_pkce":          types.BoolType,
 		"code_challenge_method": types.ListType{ElemType: types.StringType},
+	}
+}
+
+// stringEntriesMap returns the string-valued entries of an appv3 application_meta_data map as a
+// known Terraform map (empty when there are none). Non-string entries, such as the rfc7591
+// object written by dynamic client registration, are not modeled.
+func stringEntriesMap(meta map[string]any) types.Map {
+	elems := make(map[string]attr.Value, len(meta))
+	for k, v := range meta {
+		if s, ok := v.(string); ok {
+			elems[k] = types.StringValue(s)
+		}
+	}
+	return types.MapValueMust(types.StringType, elems)
+}
+
+// keepEmptyIdentityProviders keeps an explicit `identity_providers = { providers = [] }` in state.
+// app-srv returns no identity_providers for such an app, which flattens to null and would
+// otherwise raise "inconsistent result after apply" and a permanent diff.
+func keepEmptyIdentityProviders(prior types.Object, next *appConfigurationConfig) {
+	if prior.IsNull() || prior.IsUnknown() || !next.IdentityProviders.IsNull() {
+		return
+	}
+	providers, ok := prior.Attributes()["providers"].(types.List)
+	if !ok || providers.IsUnknown() || len(providers.Elements()) > 0 {
+		return
+	}
+	if webfinger, ok := prior.Attributes()["webfinger"].(types.String); ok && webfinger.ValueString() != "" {
+		return
+	}
+	next.IdentityProviders = prior
+}
+
+// boolTrueWhenUnknown plans `true` for an unset Optional+Computed bool whose value would
+// otherwise be unknown. Unlike a schema Default it leaves values carried over from state alone.
+type boolTrueWhenUnknown struct{}
+
+func (boolTrueWhenUnknown) Description(_ context.Context) string {
+	return "Defaults to true when not configured."
+}
+
+func (m boolTrueWhenUnknown) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (boolTrueWhenUnknown) PlanModifyBool(_ context.Context, req planmodifier.BoolRequest, resp *planmodifier.BoolResponse) {
+	if req.ConfigValue.IsNull() && req.PlanValue.IsUnknown() {
+		resp.PlanValue = types.BoolValue(true)
 	}
 }
 

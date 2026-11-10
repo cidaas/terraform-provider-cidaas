@@ -46,6 +46,14 @@ resource "cidaas_app_configuration" "example" {
   # Not allowed for NON_INTERACTIVE and SAML_SP. Omit to keep the value set on the app; [] clears it.
   additional_access_token_payload = ["email", "roles"]
 
+  # Shown on the login and consent pages. Omit to keep the value set on the app; "" clears it.
+  client_display_name = "Example Portal"
+
+  # Free-form string metadata. Omit to keep the value set on the app; {} clears it.
+  application_meta_data = {
+    team = "payments"
+  }
+
   # Per-app authentication setup (Trustdesk). Tenant defaults are not managed by Terraform.
   # login_spi is app-only.
   authentication_setup = {
@@ -62,6 +70,8 @@ resource "cidaas_app_configuration" "example" {
   # Link one or more cidaas_federation_provider resources to the app.
   # Replaces social_providers / custom_providers of the deprecated cidaas_app.
   # webfinger is recommended when any provider has is_provider_visible = false.
+  # Omit identity_providers to keep the providers set on the app (e.g. in the Admin UI);
+  # providers = [] detaches all of them.
   # identity_providers = {
   #   providers = [
   #     { provider_id = cidaas_federation_provider.entra.id },

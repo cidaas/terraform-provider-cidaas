@@ -1,0 +1,159 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+)
+
+func mustDecodeObject(t *testing.T, s string) map[string]any {
+	t.Helper()
+	m, err := decodeJSONObject([]byte(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestMergeAppConfiguration(t *testing.T) {
+	t.Parallel()
+	// Stored app as returned by GET: managed fields, unmodeled fields at every level and
+	// server-owned read-only fields.
+	current := mustDecodeObject(t, `{
+		"_id": "doc-1",
+		"client_id": "c1",
+		"client_name": "old",
+		"client_type": "SINGLE_PAGE",
+		"created_time": "2026-01-01T00:00:00Z",
+		"client_secrets": [{"client_secret": "s3cr3t"}],
+		"signing_key_config": {"active_kid": "kid-1"},
+		"client_display_name": "Shown Name",
+		"application_meta_data": {"team": "a", "old": "x", "rfc7591": {"logo_uri": "https://l"}},
+		"additional_access_token_payload": ["email"],
+		"oidc_client_metadata": {"sector_identifier_uri": "https://s"},
+		"par_config": {"require_par": true},
+		"token_lifetimes": {"token_lifetime_in_seconds": 9007199254740993, "code_lifetime_in_seconds": 300},
+		"redirect_uris": {"redirect_uris": ["https://a"], "allowed_web_origins": ["https://o"]},
+		"identity_providers": {
+			"providers": [{"provider_id": "google"}],
+			"webfinger": "no_redirection",
+			"net_id": {"https://crms.netid.de/properties/tapp_id": "tapp"}
+		},
+		"authentication_setup": {"allow_guest_login": true, "unmodeled_flag": true}
+	}`)
+	visible := false
+	lifetime := int64(600)
+	desired := AppConfigurationModel{
+		ClientID:            "c1",
+		ClientName:          "new",
+		ClientType:          "SINGLE_PAGE",
+		Owner:               OwnerClient,
+		RedirectURIs:        &RedirectURIsConfig{RedirectURIs: []string{"https://b"}},
+		TokenLifetimes:      &TokenLifetimesConfig{TokenLifetimeInSeconds: &lifetime},
+		AuthenticationSetup: &AuthenticationSetupConfig{IsRememberMeSelected: &visible},
+		IdentityProviders: &IdentityProvidersConfig{
+			Providers: []IdentityProviderRef{{ProviderID: "custom", IsProviderVisible: &visible}},
+			Webfinger: "domain_based_redirection",
+		},
+		ApplicationMetadata: map[string]any{"team": "b"},
+	}
+
+	got, err := mergeAppConfiguration(current, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := mustDecodeObject(t, `{
+		"client_id": "c1",
+		"client_name": "new",
+		"client_type": "SINGLE_PAGE",
+		"owner": "client",
+		"application_meta_data": {"team": "b", "rfc7591": {"logo_uri": "https://l"}},
+		"oidc_client_metadata": {"sector_identifier_uri": "https://s"},
+		"par_config": {"require_par": true},
+		"token_lifetimes": {"token_lifetime_in_seconds": 600},
+		"redirect_uris": {"redirect_uris": ["https://b"]},
+		"identity_providers": {
+			"providers": [{"provider_id": "custom", "isProviderVisible": false}],
+			"webfinger": "domain_based_redirection",
+			"net_id": {"https://crms.netid.de/properties/tapp_id": "tapp"}
+		},
+		"authentication_setup": {"is_remember_me_selected": false, "unmodeled_flag": true}
+	}`)
+	if !reflect.DeepEqual(got, want) {
+		gotJSON, _ := json.MarshalIndent(got, "", "  ")
+		t.Fatalf("merged body mismatch:\n%s", gotJSON)
+	}
+	// The stored document must not be mutated (it may be reused by the caller).
+	if current["client_name"] != "old" {
+		t.Fatalf("current mutated: client_name=%v", current["client_name"])
+	}
+	if ip := current["identity_providers"].(map[string]any); ip["webfinger"] != "no_redirection" {
+		t.Fatalf("current nested object mutated: %v", ip)
+	}
+}
+
+func TestMergeAppConfigurationKeepsLargeIntegers(t *testing.T) {
+	t.Parallel()
+	current := mustDecodeObject(t, `{"client_name":"a","client_type":"SINGLE_PAGE","ciba_config":{"interval":9007199254740993}}`)
+	got, err := mergeAppConfiguration(current, AppConfigurationModel{ClientName: "a", ClientType: "SINGLE_PAGE"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(got["ciba_config"])
+	if string(raw) != `{"interval":9007199254740993}` {
+		t.Fatalf("ciba_config=%s", raw)
+	}
+}
+
+func TestAppConfigurationUpdatePreservesUnmanagedFields(t *testing.T) {
+	t.Parallel()
+	const clientID = "c1"
+	var putBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = io.WriteString(w, `{"success":true,"status":200,"data":{
+				"client_id":"c1","client_name":"old","client_type":"SINGLE_PAGE",
+				"client_secrets":[{"client_secret":"s3cr3t"}],
+				"application_meta_data":{"k":"v"},"client_display_name":"Shown",
+				"identity_providers":{"providers":[{"provider_id":"google"}],"webfinger":"no_redirection"}}}`)
+		case http.MethodPut:
+			b, _ := io.ReadAll(r.Body)
+			if err := json.Unmarshal(b, &putBody); err != nil {
+				t.Error(err)
+			}
+			_, _ = io.WriteString(w, `{"success":true,"status":200,"data":{"client_id":"c1","client_name":"new","client_type":"SINGLE_PAGE"}}`)
+		default:
+			http.Error(w, "unexpected", http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewAppConfigurationService(Config{BaseURL: srv.URL, AccessToken: "tok"})
+	// Mirrors a plan where identity_providers, client_display_name and application_meta_data are
+	// managed elsewhere: the resource then passes the prior values (UseStateForUnknown); here we
+	// check the client keeps fields the model omits entirely.
+	if _, err := svc.Update(context.Background(), clientID, AppConfigurationModel{
+		ClientName:          "new",
+		ClientType:          "SINGLE_PAGE",
+		ClientDisplayName:   "Shown",
+		ApplicationMetadata: map[string]any{"k": "v"},
+		IdentityProviders:   &IdentityProvidersConfig{Providers: []IdentityProviderRef{{ProviderID: "google"}}, Webfinger: "no_redirection"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if putBody["client_name"] != "new" || putBody["client_display_name"] != "Shown" {
+		t.Fatalf("put body=%v", putBody)
+	}
+	if _, leaked := putBody["client_secrets"]; leaked {
+		t.Fatalf("client_secrets must not be sent back: %v", putBody)
+	}
+	ip, _ := putBody["identity_providers"].(map[string]any)
+	if ip["webfinger"] != "no_redirection" {
+		t.Fatalf("identity_providers=%v", putBody["identity_providers"])
+	}
+}

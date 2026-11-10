@@ -31,7 +31,8 @@ type AppConfigurationModel struct {
 	ClientDisplayName string `json:"client_display_name,omitempty"`
 	ClientType        string `json:"client_type"`
 	// OAuthStandard is "OAuth2.0" or "OAuth2.1"; app-srv defaults interactive apps to OAuth2.1 when empty.
-	OAuthStandard       string                     `json:"oauth_standard,omitempty"`
+	// merge:"keep": when the provider sends none, the stored value is kept on update.
+	OAuthStandard       string                     `json:"oauth_standard,omitempty" merge:"keep"`
 	Owner               string                     `json:"owner,omitempty"`
 	Enabled             *bool                      `json:"enabled,omitempty"`
 	PKCE                *PKCEConfig                `json:"pkce,omitempty"`
@@ -49,10 +50,13 @@ type AppConfigurationModel struct {
 	IdentityProviders   *IdentityProvidersConfig   `json:"identity_providers,omitempty"`
 	// AdditionalAccessTokenPayload lists extra user attributes added as access token claims.
 	AdditionalAccessTokenPayload []string `json:"additional_access_token_payload,omitempty"`
+	// ApplicationMetadata is free-form app metadata. Values may be non-strings (e.g. the
+	// "rfc7591" object written by dynamic client registration), hence map[string]any.
+	ApplicationMetadata map[string]any `json:"application_meta_data,omitempty"`
 	// ClientSecrets is write-once: app-srv v2.14.0+ keeps secrets supplied on create (auth#3809),
 	// otherwise it generates one for secret-based methods. It is never sent on update (PUT ignores
-	// it); rotate via /apps/{id}/secrets.
-	ClientSecrets []SecretData `json:"client_secrets,omitempty"`
+	// it, and mergeAppConfiguration drops it, merge:"-"); rotate via /apps/{id}/secrets.
+	ClientSecrets []SecretData `json:"client_secrets,omitempty" merge:"-"`
 }
 
 // SecretData is one appv3 client secret (current + retiring during rotation, max 2).
@@ -92,74 +96,6 @@ func (m AppConfigurationModel) CurrentSecret() string {
 		return ""
 	}
 	return m.ClientSecrets[len(m.ClientSecrets)-1].ClientSecret
-}
-
-// appConfigurationManagedKeys are top-level appv3 keys Terraform is authoritative for: they are
-// never copied from the current app on update, so removing them from HCL clears them.
-var appConfigurationManagedKeys = map[string]bool{
-	"client_id": true, "client_name": true, "client_display_name": true, "client_type": true,
-	"oauth_standard": true, "owner": true, "enabled": true, "pkce": true, "grant_types": true,
-	"response_types": true, "redirect_uris": true, "scopes": true, "token_lifetimes": true,
-	"authentication_setup": true, "hosted_pages_layout_id": true, "user_setup_id": true,
-	"owner_ship_details": true, "client_auth_config": true, "identity_providers": true,
-	"additional_access_token_payload": true,
-	// Read-only on app-srv; never echo secrets back.
-	"client_secrets": true,
-}
-
-// appConfigurationManagedSubKeys lists, per nested object, the sub-keys Terraform manages.
-// Other sub-keys (e.g. client_auth_config.jwks_uri, identity_providers.net_id) are preserved.
-var appConfigurationManagedSubKeys = map[string]map[string]bool{
-	"client_auth_config": {"token_endpoint_auth_method": true},
-	// contacts and groupIds (developer-group restriction) are not modelled and are preserved.
-	"owner_ship_details": {"company_name": true, "company_address": true, "company_website": true, "description": true},
-	"identity_providers": {"providers": true, "webfinger": true},
-	// authentication_setup is Optional + Computed with UseStateForUnknown: the plan always carries
-	// the prior state, so body has this key whenever current does, and removing it from HCL keeps
-	// the server value. Sub-keys listed here are owned by Terraform; all others are preserved.
-	"authentication_setup": {
-		"verification_options_id": true, "group_selection_id": true, "group_verification_request_id": true,
-		"template_group_id": true, "allow_guest_login": true, "is_remember_me_selected": true,
-		"admin_client": true, "is_login_success_page_enabled": true, "is_register_success_page_enabled": true,
-		"auto_login_after_register": true, "register_with_login_information": true,
-		"enable_password_less_auth": true, "allow_user_level_multi_provider": true,
-		"social_business_ids": true, "login_spi": true,
-	},
-}
-
-// mergeUnmanagedAppFields copies into body every field of current that Terraform does not manage.
-// app-srv PUT is a full replace (apikit.ApplyReplace zeroes writable fields absent from the body),
-// so without this a terraform apply resets values set in the Admin UI, e.g. oauth_standard → OAuth2.1.
-func mergeUnmanagedAppFields(body, current map[string]any) {
-	for key, val := range current {
-		if appConfigurationManagedKeys[key] {
-			continue
-		}
-		if _, set := body[key]; !set {
-			body[key] = val
-		}
-	}
-	for key, managed := range appConfigurationManagedSubKeys {
-		cur, ok := current[key].(map[string]any)
-		if !ok {
-			continue
-		}
-		dst, _ := body[key].(map[string]any)
-		for sub, val := range cur {
-			if managed[sub] {
-				continue
-			}
-			if dst == nil {
-				dst = map[string]any{}
-			}
-			if _, set := dst[sub]; !set {
-				dst[sub] = val
-			}
-		}
-		if dst != nil {
-			body[key] = dst
-		}
-	}
 }
 
 // PKCEConfig is the app-srv nested `pkce` object.
@@ -225,8 +161,10 @@ type OwnershipDetailsConfig struct {
 	CompanyAddress string `json:"company_address"`
 	CompanyWebsite string `json:"company_website"`
 	// Description maps the legacy cidaas_app `description` (app-srv maps it to owner_ship_details.description).
-	Description string   `json:"description,omitempty"`
-	GroupIDs    []string `json:"groupIds,omitempty"`
+	Description string `json:"description,omitempty"`
+	// GroupIDs (developer-group restriction) is not managed by cidaas_app_configuration: merge:"-"
+	// always sends the stored value back.
+	GroupIDs []string `json:"groupIds,omitempty" merge:"-"`
 }
 
 // AuthConfig maps client_auth_config (OAuth client authentication).
@@ -304,8 +242,13 @@ func (s *AppConfigurationService) Get(ctx context.Context, clientID string) (*Ap
 	return &out, nil
 }
 
-// Update PUTs /app-srv/apps/{clientID}. The PUT is a full replace on app-srv, so the current app is
-// read first and fields Terraform does not manage are sent back unchanged (see mergeUnmanagedAppFields).
+// Update changes the app with PUT /app-srv/apps/{clientID}.
+//
+// The PUT is a full replace on app-srv, so the stored app is read first and model is merged
+// into it (see mergeAppConfiguration). appv3 fields the provider does not model, such as
+// identity_providers.net_id or oidc_client_metadata, are sent back unchanged instead of being
+// reset. There is no optimistic locking: a change made between the GET and the PUT to a field
+// the provider does not manage is overwritten with the value read by the GET.
 //
 // app-srv doesn't generate a client secret on PUT, so switching an app without secrets to a
 // secret-based auth method fails with "requires at least one client secret". Only in that case a
@@ -316,26 +259,17 @@ func (s *AppConfigurationService) Update(ctx context.Context, clientID string, m
 	if err != nil {
 		return nil, err
 	}
-	var current struct {
-		Data map[string]any `json:"data"`
-	}
-	if err := requestJSON(ctx, s.cfg, http.MethodGet, endpoint, nil, &current, http.StatusOK); err != nil {
+	current, err := s.getRaw(ctx, endpoint)
+	if err != nil {
 		return nil, fmt.Errorf("read app configuration before update: %w", err)
 	}
-	raw, err := json.Marshal(model)
+	body, err := mergeAppConfiguration(current, model)
 	if err != nil {
-		return nil, fmt.Errorf("marshal app configuration: %w", err)
+		return nil, err
 	}
-	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, fmt.Errorf("unmarshal app configuration: %w", err)
-	}
-	// Terraform never writes secrets; app-srv ignores them anyway (read-only).
-	delete(body, "client_secrets")
-	mergeUnmanagedAppFields(body, current.Data)
 
 	out, err := s.put(ctx, endpoint, body)
-	if err == nil || !IsMissingClientSecretError(err) || hasClientSecrets(current.Data) ||
+	if err == nil || !IsMissingClientSecretError(err) || hasClientSecrets(current) ||
 		!RequiresClientSecret(tokenEndpointAuthMethod(model)) {
 		return out, err
 	}
@@ -363,6 +297,21 @@ func (s *AppConfigurationService) put(ctx context.Context, endpoint string, body
 		return nil, err
 	}
 	return &out, nil
+}
+
+// getRaw GETs an app and returns its data object as raw JSON, including fields that
+// AppConfigurationModel does not declare.
+func (s *AppConfigurationService) getRaw(ctx context.Context, endpoint string) (map[string]any, error) {
+	var out struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := requestJSON(ctx, s.cfg, http.MethodGet, endpoint, nil, &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	if len(out.Data) == 0 || string(out.Data) == "null" {
+		return map[string]any{}, nil
+	}
+	return decodeJSONObject(out.Data)
 }
 
 // hasClientSecrets reports whether the raw app (GET data) has at least one client secret.

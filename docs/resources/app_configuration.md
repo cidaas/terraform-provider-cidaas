@@ -4,6 +4,8 @@ subcategory: "Apps"
 description: |-
   Manages appv3 application configuration on cidaas v4 (Trustdesk) via app-srv/apps. Extdep content (user setup, hosted pages, verification) is referenced by ID only.
   Requires OAuth scopes cidaas:apps_read, cidaas:apps_write, cidaas:apps_delete.
+  Only the attributes set in the configuration are changed on update. An attribute or nested sub-attribute that is omitted keeps its current value on the app (e.g. set in the Admin UI): grant_types, response_types, redirect_uris, scopes.default_scopes, token_lifetimes, authentication_setup, hosted_pages_layout_id, user_setup_id, client_auth_config, enabled, identity_providers (incl. webfinger), additional_access_token_payload, client_display_name and application_meta_data. Removing an attribute from the configuration therefore does not clear it; set [] (lists), "" (strings) or {} (maps) to clear it.
+  Configurations that app-srv would reject are reported at plan time: on create, redirect_uris.redirect_uris (interactive types), client_auth_config.token_endpoint_auth_method (interactive types), grant_types / response_types (SINGLE_PAGE, NON_INTERACTIVE, DEVICE, SAML_SP) must be set; values are checked against the client_type rules (e.g. SINGLE_PAGE needs authorization_code and code).
 ---
 
 # cidaas_app_configuration (Resource)
@@ -11,6 +13,10 @@ description: |-
 Manages appv3 application configuration on cidaas v4 (Trustdesk) via `app-srv/apps`. Extdep content (user setup, hosted pages, verification) is referenced by ID only.
 
 Requires OAuth scopes `cidaas:apps_read`, `cidaas:apps_write`, `cidaas:apps_delete`.
+
+Only the attributes set in the configuration are changed on update. An attribute or nested sub-attribute that is omitted keeps its current value on the app (e.g. set in the Admin UI): `grant_types`, `response_types`, `redirect_uris`, `scopes.default_scopes`, `token_lifetimes`, `authentication_setup`, `hosted_pages_layout_id`, `user_setup_id`, `client_auth_config`, `enabled`, `identity_providers` (incl. `webfinger`), `additional_access_token_payload`, `client_display_name` and `application_meta_data`. Removing an attribute from the configuration therefore does not clear it; set `[]` (lists), `""` (strings) or `{}` (maps) to clear it.
+
+Configurations that app-srv would reject are reported at plan time: on create, `redirect_uris.redirect_uris` (interactive types), `client_auth_config.token_endpoint_auth_method` (interactive types), `grant_types` / `response_types` (SINGLE_PAGE, NON_INTERACTIVE, DEVICE, SAML_SP) must be set; values are checked against the client_type rules (e.g. SINGLE_PAGE needs `authorization_code` and `code`).
 
 ## Example Usage
 
@@ -47,6 +53,11 @@ resource "cidaas_app_configuration" "example" {
     token_endpoint_auth_method = "none"
   }
 
+  # Required for interactive client types (SINGLE_PAGE, REGULAR_WEB, ...): at least one redirect URI.
+  redirect_uris = {
+    redirect_uris = ["https://example.com/callback"]
+  }
+
   ownership_details = {
     company_name    = "Example Corp"
     company_address = "1 Example Way"
@@ -62,6 +73,14 @@ resource "cidaas_app_configuration" "example" {
   # Extra user attributes added as access token claims (Admin UI: "Additional Access Token Payload").
   # Not allowed for NON_INTERACTIVE and SAML_SP. Omit to keep the value set on the app; [] clears it.
   additional_access_token_payload = ["email", "roles"]
+
+  # Shown on the login and consent pages. Omit to keep the value set on the app; "" clears it.
+  client_display_name = "Example Portal"
+
+  # Free-form string metadata. Omit to keep the value set on the app; {} clears it.
+  application_meta_data = {
+    team = "payments"
+  }
 
   # Per-app authentication setup (Trustdesk). Tenant defaults are not managed by Terraform.
   # login_spi is app-only.
@@ -79,6 +98,8 @@ resource "cidaas_app_configuration" "example" {
   # Link one or more cidaas_federation_provider resources to the app.
   # Replaces social_providers / custom_providers of the deprecated cidaas_app.
   # webfinger is recommended when any provider has is_provider_visible = false.
+  # Omit identity_providers to keep the providers set on the app (e.g. in the Admin UI);
+  # providers = [] detaches all of them.
   # identity_providers = {
   #   providers = [
   #     { provider_id = cidaas_federation_provider.entra.id },
@@ -167,21 +188,22 @@ resource "cidaas_app_configuration" "web" {
 ### Optional
 
 - `additional_access_token_payload` (Set of String) User attributes added as extra claims to the access token ("Additional Access Token Payload" in the Admin UI), e.g. `["email", "roles"]`. Not allowed for `NON_INTERACTIVE` and `SAML_SP` apps. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `[]` to clear it.
-- `authentication_setup` (Attributes) Per-app authentication setup on Trustdesk (v4). Set these flags on the app via Terraform; tenant Default Authentication Setup is not managed by this provider. app-srv v2.14.0+ fills unset flags from the tenant defaults on create; flags not set here keep their current value on update. `login_spi` is app-only. Requires scopes `cidaas:apps_read` / `cidaas:apps_write`. (see [below for nested schema](#nestedatt--authentication_setup))
-- `client_auth_config` (Attributes) (see [below for nested schema](#nestedatt--client_auth_config))
-- `client_display_name` (String) Human-readable display name of the application. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update.
+- `application_meta_data` (Map of String) Free-form string metadata of the app. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `{}` to clear it. Non-string entries written by cidaas (e.g. `rfc7591` from dynamic client registration) are not shown and are never changed by this resource.
+- `authentication_setup` (Attributes) Per-app authentication setup on Trustdesk (v4). Set these flags on the app via Terraform; tenant Default Authentication Setup is not managed by this provider. app-srv v2.14.0+ fills unset flags from the tenant defaults on create; flags not set here keep their current value on update. `login_spi` is app-only. Tenant-only flags such as `net_id` are not exposed here. Requires scopes `cidaas:apps_read` / `cidaas:apps_write`. (see [below for nested schema](#nestedatt--authentication_setup))
+- `client_auth_config` (Attributes) Client authentication at the token endpoint. Required on create for interactive client types. When omitted, the current value on the app is kept on update. (see [below for nested schema](#nestedatt--client_auth_config))
+- `client_display_name` (String) Name shown to users on the login and consent pages. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `""` to clear it.
 - `client_id` (String) OAuth client ID. Auto-generated when omitted on create. Import key.
 - `client_secret` (String, Sensitive) Current client secret of a confidential client (`client_auth_config.token_endpoint_auth_method` `client_secret_basic`, `client_secret_post` or `client_secret_jwt`, the default). Null for public clients (`none`). When omitted, cidaas generates the secret on create, or when an existing app is switched to one of these methods. Set it to use your own secret, e.g. to keep the secret of a migrated client; this needs app-srv v2.14.0 or later (older versions fail the create and the app is deleted again). Your own secret is only applied on create: app-srv can't change a secret on update, so a different value on an existing app fails at plan time. Rotate secrets in the Admin UI or via the app-srv secrets API; the next refresh picks up the new value, then update or remove `client_secret` in the configuration. Stored in the Terraform state.
-- `enabled` (Boolean)
+- `enabled` (Boolean) Whether the app is enabled. Defaults to `true` on create. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update.
 - `grant_types` (List of String) Grant types. When omitted, app-srv v2.14.0+ sets its default on create (e.g. `authorization_code`, `client_credentials` for NON_INTERACTIVE) and the current value is kept on update.
-- `hosted_pages_layout_id` (String) Reference to `cidaas_hosted_page_layout`.
-- `identity_providers` (Attributes) Identity providers users can log in with on this app (app-srv `identity_providers`). Replaces `social_providers` / `custom_providers` / `saml_providers` / `ad_providers` of the deprecated `cidaas_app`. (see [below for nested schema](#nestedatt--identity_providers))
+- `hosted_pages_layout_id` (String) Reference to `cidaas_hosted_page_layout`. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `""` to clear it.
+- `identity_providers` (Attributes) Identity providers users can log in with on this app (app-srv `identity_providers`). Replaces `social_providers` / `custom_providers` / `saml_providers` / `ad_providers` of the deprecated `cidaas_app`. When omitted, the providers and `webfinger` currently on the app (e.g. set in the Admin UI) are kept on update; set `providers = []` to detach all providers. netID settings are never changed by this resource. (see [below for nested schema](#nestedatt--identity_providers))
 - `oauth_standard` (String) OAuth standard of the app: `OAuth2.0` or `OAuth2.1`. When omitted on create, cidaas uses `OAuth2.1` for interactive client types. OAuth 2.1 forbids the `implicit` and `password` grant types and the `token` response type and requires exact redirect URI matches. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update.
 - `pkce` (Attributes) Nested PKCE object sent to and read from app-srv (`pkce`). Replaces the former top-level `require_pkce` / `disable_insecure_pkce_method` bools on this resource. `code_challenge_method = ["S256"]` rejects insecure `plain` (AUTH10048); `["S256", "PLAIN"]` allows both methods. When omitted, the value on the app is kept (app-srv v2.14.0+ enables PKCE with S256 on create for public OAuth 2.1 clients). (see [below for nested schema](#nestedatt--pkce))
 - `redirect_uris` (Attributes) (see [below for nested schema](#nestedatt--redirect_uris))
 - `response_types` (List of String) Response types. When omitted, app-srv v2.14.0+ sets its default on create (`code` for interactive apps, none for NON_INTERACTIVE) and the current value is kept on update.
 - `token_lifetimes` (Attributes) Token lifetimes. app-srv v2.14.0+ fills unset values with its defaults on create; values not set here keep their current value on update. (see [below for nested schema](#nestedatt--token_lifetimes))
-- `user_setup_id` (String) Reference to `cidaas_user_setup`.
+- `user_setup_id` (String) Reference to `cidaas_user_setup`. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `""` to clear it.
 
 ### Read-Only
 
@@ -260,11 +282,11 @@ Optional:
 
 Required:
 
-- `providers` (Attributes List) Providers linked to the app. Each `provider_id` may appear only once. (see [below for nested schema](#nestedatt--identity_providers--providers))
+- `providers` (Attributes List) Providers linked to the app. Each `provider_id` may appear only once. Set `[]` to detach all providers. (see [below for nested schema](#nestedatt--identity_providers--providers))
 
 Optional:
 
-- `webfinger` (String) Email-based provider routing. One of `domain_based_redirection`, `user_and_domain_based_redirection`, `no_redirection`. Recommended when any provider has `is_provider_visible = false`.
+- `webfinger` (String) Email-based provider routing. One of `domain_based_redirection`, `user_and_domain_based_redirection`, `no_redirection`. Recommended when any provider has `is_provider_visible = false`. When omitted, the current value on the app is kept; set `""` to clear it.
 
 <a id="nestedatt--identity_providers--providers"></a>
 ### Nested Schema for `identity_providers.providers`
