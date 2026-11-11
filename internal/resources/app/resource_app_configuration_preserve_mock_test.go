@@ -41,6 +41,12 @@ func (m *mockAppConfigurationAPI) expectStoredJSON(clientID, key, want string) r
 	}
 }
 
+// spaFlowAttrs are the SINGLE_PAGE flow attributes app-srv requires on create.
+const spaFlowAttrs = `
+  grant_types    = ["authorization_code"]
+  response_types = ["code"]
+  redirect_uris  = { redirect_uris = ["https://example.com/cb"] }`
+
 func preserveConfig(baseURL, scopes, extra string) string {
 	return fmt.Sprintf(`
 provider "cidaas" {
@@ -58,6 +64,7 @@ resource "cidaas_app_configuration" "test" {
     company_address = "Addr"
     company_website = "https://example.com"
   }
+  client_auth_config = { token_endpoint_auth_method = "none" }
   scopes = {
     allowed_scopes = %s
   }
@@ -84,7 +91,7 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: preserveConfig(server.URL, `["openid"]`, ""),
+				Config: preserveConfig(server.URL, `["openid"]`, spaFlowAttrs),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(name, "client_display_name", ""),
 					resource.TestCheckResourceAttr(name, "application_meta_data.%", "0"),
@@ -104,7 +111,7 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 					m.setField(id, "additional_access_token_payload", []any{"email"})
 					m.setField(id, "par_config", par)
 				},
-				Config: preserveConfig(server.URL, `["openid", "profile"]`, ""),
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(name, "scopes.allowed_scopes.#", "2"),
 					m.expectStoredJSON(id, "client_display_name", `"Payments Portal"`),
@@ -125,7 +132,7 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 			},
 			{
 				// Managing the fields in Terraform replaces only the managed parts.
-				Config: preserveConfig(server.URL, `["openid", "profile"]`, `
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs+`
   client_display_name   = "Payments"
   application_meta_data = { team = "billing", owner = "ops" }
   identity_providers = {
@@ -151,7 +158,7 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 			},
 			{
 				// Explicit empty values clear what Terraform manages; cidaas-owned parts stay.
-				Config: preserveConfig(server.URL, `["openid", "profile"]`, `
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs+`
   client_display_name   = ""
   application_meta_data = {}
   identity_providers    = { providers = [] }`),
@@ -167,7 +174,7 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 			},
 			{
 				// No permanent diff after clearing.
-				Config: preserveConfig(server.URL, `["openid", "profile"]`, `
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs+`
   client_display_name   = ""
   application_meta_data = {}
   identity_providers    = { providers = [] }`),

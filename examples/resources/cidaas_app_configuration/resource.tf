@@ -30,6 +30,11 @@ resource "cidaas_app_configuration" "example" {
     token_endpoint_auth_method = "none"
   }
 
+  # Required for interactive client types (SINGLE_PAGE, REGULAR_WEB, ...): at least one redirect URI.
+  redirect_uris = {
+    redirect_uris = ["https://example.com/callback"]
+  }
+
   ownership_details = {
     company_name    = "Example Corp"
     company_address = "1 Example Way"
