@@ -50,6 +50,11 @@ func TestValidateAppRules(t *testing.T) {
 			grantTypes: []string{"authorization_code"}, grantTypesSet: true, responseTypes: []string{"id_token"}, responseTypesSet: true}, "requires response type code"},
 		{"web pkce without auth code", appRuleInput{clientType: "REGULAR_WEB", requirePKCE: true, requirePKCESet: true,
 			grantTypes: []string{"client_credentials"}, grantTypesSet: true}, "require_pkce requires authorization_code"},
+		{"redirect not a url", spa(func(i *appRuleInput) { i.redirectURIs = []string{"not a url"} }), "invalid redirect URI"},
+		{"redirect without host", spa(func(i *appRuleInput) { i.redirectURIs = []string{"myapp:/cb"} }), "invalid redirect URI"},
+		{"custom scheme with host ok", spa(func(i *appRuleInput) { i.redirectURIs = []string{"com.example.app://callback"} }), ""},
+		{"logout not a url", spa(func(i *appRuleInput) { i.logoutURLs = []string{"not a url"} }), "invalid logout URL"},
+		{"m2m urls not checked", appRuleInput{clientType: "NON_INTERACTIVE", logoutURLs: []string{"x"}}, ""},
 		{"web client credentials only is fine", appRuleInput{clientType: "REGULAR_WEB", grantTypes: []string{"client_credentials"}, grantTypesSet: true}, ""},
 	}
 	for _, tt := range tests {
@@ -77,6 +82,13 @@ func TestRequiredOnCreate(t *testing.T) {
 		{"m2m needs grant types", appRuleInput{clientType: "NON_INTERACTIVE"}, []string{"client_credentials"}},
 		{"device needs grant types", appRuleInput{clientType: "DEVICE"}, []string{"device_code"}},
 		{"saml needs all three", appRuleInput{clientType: "SAML_SP"}, []string{"implicit", "token", "none"}},
+		{"spa implicit on create", appRuleInput{clientType: "SINGLE_PAGE", grantTypes: []string{"authorization_code", "implicit"}, grantTypesSet: true,
+			responseTypes: []string{"code", "token"}, responseTypesSet: true, redirectURIsBlockSet: true, redirectURIsSet: true, authMethodSet: true},
+			[]string{"\"implicit\"", "response type \"token\""}},
+		{"web password on create", appRuleInput{clientType: "REGULAR_WEB", grantTypes: []string{"password"}, grantTypesSet: true,
+			redirectURIsBlockSet: true, redirectURIsSet: true, authMethodSet: true}, []string{"\"password\""}},
+		{"saml implicit allowed", appRuleInput{clientType: "SAML_SP", grantTypes: []string{"implicit"}, grantTypesSet: true,
+			responseTypes: []string{"token"}, responseTypesSet: true, authMethodSet: true}, nil},
 		{"unknown client type skipped", appRuleInput{}, nil},
 	}
 	for _, tt := range tests {

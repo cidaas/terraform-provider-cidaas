@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -58,6 +59,7 @@ type appRuleInput struct {
 	redirectURIsBlockSet bool
 	redirectURIs         []string
 	redirectURIsSet      bool
+	logoutURLs           []string
 
 	allowedScopes, defaultScopes       []string
 	allowedScopesSet, defaultScopesSet bool
@@ -112,6 +114,9 @@ func readAppRuleInput(ctx context.Context, cfg tfsdk.Config) (appRuleInput, diag
 		if l, ok := redirects.Attributes()["redirect_uris"].(types.List); ok {
 			in.redirectURIs, in.redirectURIsSet = knownStrings(ctx, l, &diags)
 		}
+		if l, ok := redirects.Attributes()["allowed_logout_urls"].(types.List); ok {
+			in.logoutURLs, _ = knownStrings(ctx, l, &diags)
+		}
 	} else if redirects.IsUnknown() {
 		// A reference not known yet: treat the whole block as set so presence checks don't fire.
 		in.redirectURIsBlockSet, in.redirectURIsSet = true, false
@@ -148,108 +153,160 @@ func addRuleError(diags *diag.Diagnostics, p path.Path, summary, detail string) 
 	diags.AddAttributeError(p, summary, detail+" (app-srv would reject this on apply with APP10015.)")
 }
 
+var (
+	grantTypesPath    = path.Root("grant_types")
+	responseTypesPath = path.Root("response_types")
+	authMethodPath    = path.Root("client_auth_config").AtName("token_endpoint_auth_method")
+	redirectURIsPath  = path.Root("redirect_uris").AtName("redirect_uris")
+)
+
+func (in appRuleInput) hasGrant(g string) bool    { return slices.Contains(in.grantTypes, g) }
+func (in appRuleInput) hasResponse(r string) bool { return slices.Contains(in.responseTypes, r) }
+
 // validateAppRules checks configured values against the app-srv rules for their client_type.
 func validateAppRules(in appRuleInput) diag.Diagnostics {
 	var diags diag.Diagnostics
-	ct := in.clientType
-	if ct == "" {
+	if in.clientType == "" {
 		return diags
 	}
-	grantP, respP := path.Root("grant_types"), path.Root("response_types")
-	authP := path.Root("client_auth_config").AtName("token_endpoint_auth_method")
-	hasGrant := func(g string) bool { return slices.Contains(in.grantTypes, g) }
-	hasResp := func(r string) bool { return slices.Contains(in.responseTypes, r) }
-
-	switch ct {
+	switch in.clientType {
 	case "SINGLE_PAGE":
-		if in.grantTypesSet && !hasGrant(grantAuthorizationCode) {
-			addRuleError(&diags, grantP, "SINGLE_PAGE requires authorization_code",
-				"`grant_types` must contain \"authorization_code\" for client_type SINGLE_PAGE.")
-		}
-		if in.responseTypesSet && !hasResp(responseCode) {
-			addRuleError(&diags, respP, "SINGLE_PAGE requires response type code",
-				"`response_types` must contain \"code\" for client_type SINGLE_PAGE.")
-		}
-		if in.requirePKCESet && in.authMethodSet && in.authMethod != "" {
-			if in.requirePKCE && in.authMethod != authMethodNone {
-				addRuleError(&diags, authP, "PKCE SINGLE_PAGE app must be a public client",
-					"With `pkce.require_pkce = true`, a SINGLE_PAGE app must use `token_endpoint_auth_method = \"none\"`.")
-			}
-			if !in.requirePKCE && in.authMethod == authMethodNone {
-				addRuleError(&diags, authP, "SINGLE_PAGE without PKCE must be confidential",
-					"With `pkce.require_pkce = false`, a SINGLE_PAGE app must not use `token_endpoint_auth_method = \"none\"`.")
-			}
-		}
+		validateSinglePageRules(in, &diags)
 	case "NON_INTERACTIVE":
-		if in.grantTypesSet && !hasGrant(grantClientCredentials) {
-			addRuleError(&diags, grantP, "NON_INTERACTIVE requires client_credentials",
-				"`grant_types` must contain \"client_credentials\" for client_type NON_INTERACTIVE.")
-		}
-		if in.responseTypesSet && len(in.responseTypes) > 0 {
-			addRuleError(&diags, respP, "NON_INTERACTIVE cannot have response types",
-				"`response_types` must be empty for client_type NON_INTERACTIVE.")
-		}
+		validateNonInteractiveRules(in, &diags)
 	case "DEVICE":
-		if in.grantTypesSet && !hasGrant(grantDeviceCode) {
-			addRuleError(&diags, grantP, "DEVICE requires device_code",
+		if in.grantTypesSet && !in.hasGrant(grantDeviceCode) {
+			addRuleError(&diags, grantTypesPath, "DEVICE requires device_code",
 				fmt.Sprintf("`grant_types` must contain %q for client_type DEVICE.", grantDeviceCode))
 		}
 	case "SAML_SP":
-		if in.grantTypesSet && !slices.Equal(in.grantTypes, []string{grantImplicit}) {
-			addRuleError(&diags, grantP, "SAML_SP requires grant type implicit", "`grant_types` must be exactly [\"implicit\"] for client_type SAML_SP.")
-		}
-		if in.responseTypesSet && !slices.Equal(in.responseTypes, []string{responseToken}) {
-			addRuleError(&diags, respP, "SAML_SP requires response type token", "`response_types` must be exactly [\"token\"] for client_type SAML_SP.")
-		}
-		if in.authMethodSet && in.authMethod != "" && in.authMethod != authMethodNone {
-			addRuleError(&diags, authP, "SAML_SP requires token_endpoint_auth_method none",
-				"`client_auth_config.token_endpoint_auth_method` must be \"none\" for client_type SAML_SP.")
-		}
+		validateSAMLRules(in, &diags)
 	}
-
-	// authorization_code needs response type code (interactive types; app-model validateClientTypeSpecific).
-	if slices.Contains(clientAuthRequiredClientTypes, ct) && ct != "SINGLE_PAGE" &&
-		in.grantTypesSet && in.responseTypesSet && len(in.responseTypes) > 0 &&
-		hasGrant(grantAuthorizationCode) && !hasResp(responseCode) {
-		addRuleError(&diags, respP, "authorization_code requires response type code",
-			"`response_types` must contain \"code\" when `grant_types` contains \"authorization_code\".")
-	}
-	// require_pkce applies to the authorization code flow.
-	if in.requirePKCESet && in.requirePKCE {
-		if in.grantTypesSet && !hasGrant(grantAuthorizationCode) && ct != "SINGLE_PAGE" {
-			addRuleError(&diags, grantP, "require_pkce requires authorization_code",
-				"With `pkce.require_pkce = true`, `grant_types` must contain \"authorization_code\".")
-		}
-		if in.responseTypesSet && !hasResp(responseCode) && ct != "SINGLE_PAGE" {
-			addRuleError(&diags, respP, "require_pkce requires response type code",
-				"With `pkce.require_pkce = true`, `response_types` must contain \"code\".")
-		}
-	}
-	if in.redirectURIsSet {
-		for _, u := range in.redirectURIs {
-			if strings.Contains(u, "#") {
-				addRuleError(&diags, path.Root("redirect_uris").AtName("redirect_uris"), "redirect URI must not contain a fragment",
-					fmt.Sprintf("%q contains \"#\"; redirect URIs must not have a fragment.", u))
-			}
-		}
-		if len(in.redirectURIs) == 0 && slices.Contains(redirectRequiredClientTypes, ct) {
-			addRuleError(&diags, path.Root("redirect_uris").AtName("redirect_uris"), "redirect_uris required",
-				fmt.Sprintf("`redirect_uris.redirect_uris` needs at least one URI for client_type %s.", ct))
-		}
-	}
-	if in.allowedScopesSet && in.defaultScopesSet {
-		for _, s := range in.defaultScopes {
-			if !slices.Contains(in.allowedScopes, s) {
-				addRuleError(&diags, path.Root("scopes").AtName("default_scopes"), "default scope not allowed",
-					fmt.Sprintf("default scope %q must also be in `scopes.allowed_scopes`.", s))
-			}
-		}
-	}
+	validateFlowRules(in, &diags)
+	validateRedirectRules(in, &diags)
+	validateScopeRules(in, &diags)
 	return diags
 }
 
+func validateSinglePageRules(in appRuleInput, diags *diag.Diagnostics) {
+	if in.grantTypesSet && !in.hasGrant(grantAuthorizationCode) {
+		addRuleError(diags, grantTypesPath, "SINGLE_PAGE requires authorization_code",
+			"`grant_types` must contain \"authorization_code\" for client_type SINGLE_PAGE.")
+	}
+	if in.responseTypesSet && !in.hasResponse(responseCode) {
+		addRuleError(diags, responseTypesPath, "SINGLE_PAGE requires response type code",
+			"`response_types` must contain \"code\" for client_type SINGLE_PAGE.")
+	}
+	if !in.requirePKCESet || !in.authMethodSet || in.authMethod == "" {
+		return
+	}
+	if in.requirePKCE && in.authMethod != authMethodNone {
+		addRuleError(diags, authMethodPath, "PKCE SINGLE_PAGE app must be a public client",
+			"With `pkce.require_pkce = true`, a SINGLE_PAGE app must use `token_endpoint_auth_method = \"none\"`.")
+	}
+	if !in.requirePKCE && in.authMethod == authMethodNone {
+		addRuleError(diags, authMethodPath, "SINGLE_PAGE without PKCE must be confidential",
+			"With `pkce.require_pkce = false`, a SINGLE_PAGE app must not use `token_endpoint_auth_method = \"none\"`.")
+	}
+}
+
+func validateNonInteractiveRules(in appRuleInput, diags *diag.Diagnostics) {
+	if in.grantTypesSet && !in.hasGrant(grantClientCredentials) {
+		addRuleError(diags, grantTypesPath, "NON_INTERACTIVE requires client_credentials",
+			"`grant_types` must contain \"client_credentials\" for client_type NON_INTERACTIVE.")
+	}
+	if in.responseTypesSet && len(in.responseTypes) > 0 {
+		addRuleError(diags, responseTypesPath, "NON_INTERACTIVE cannot have response types",
+			"`response_types` must be empty for client_type NON_INTERACTIVE.")
+	}
+}
+
+func validateSAMLRules(in appRuleInput, diags *diag.Diagnostics) {
+	if in.grantTypesSet && !slices.Equal(in.grantTypes, []string{grantImplicit}) {
+		addRuleError(diags, grantTypesPath, "SAML_SP requires grant type implicit",
+			"`grant_types` must be exactly [\"implicit\"] for client_type SAML_SP.")
+	}
+	if in.responseTypesSet && !slices.Equal(in.responseTypes, []string{responseToken}) {
+		addRuleError(diags, responseTypesPath, "SAML_SP requires response type token",
+			"`response_types` must be exactly [\"token\"] for client_type SAML_SP.")
+	}
+	if in.authMethodSet && in.authMethod != "" && in.authMethod != authMethodNone {
+		addRuleError(diags, authMethodPath, "SAML_SP requires token_endpoint_auth_method none",
+			"`client_auth_config.token_endpoint_auth_method` must be \"none\" for client_type SAML_SP.")
+	}
+}
+
+// validateFlowRules: authorization_code needs response type code (interactive types; app-model
+// validateClientTypeSpecific), and require_pkce applies to the authorization code flow.
+// SINGLE_PAGE is covered by validateSinglePageRules.
+func validateFlowRules(in appRuleInput, diags *diag.Diagnostics) {
+	if in.clientType == "SINGLE_PAGE" {
+		return
+	}
+	if slices.Contains(clientAuthRequiredClientTypes, in.clientType) &&
+		in.grantTypesSet && in.responseTypesSet && len(in.responseTypes) > 0 &&
+		in.hasGrant(grantAuthorizationCode) && !in.hasResponse(responseCode) {
+		addRuleError(diags, responseTypesPath, "authorization_code requires response type code",
+			"`response_types` must contain \"code\" when `grant_types` contains \"authorization_code\".")
+	}
+	if !in.requirePKCESet || !in.requirePKCE {
+		return
+	}
+	if in.grantTypesSet && !in.hasGrant(grantAuthorizationCode) {
+		addRuleError(diags, grantTypesPath, "require_pkce requires authorization_code",
+			"With `pkce.require_pkce = true`, `grant_types` must contain \"authorization_code\".")
+	}
+	if in.responseTypesSet && !in.hasResponse(responseCode) {
+		addRuleError(diags, responseTypesPath, "require_pkce requires response type code",
+			"With `pkce.require_pkce = true`, `response_types` must contain \"code\".")
+	}
+}
+
+// validateRedirectRules mirrors app-model RedirectURIsConfig.Validate: no fragments; for the
+// redirect-required types at least one redirect_uri, and every redirect_uri and
+// allowed_logout_url must parse as a URL with scheme and host (base-lib tools.URLFORMAT).
+func validateRedirectRules(in appRuleInput, diags *diag.Diagnostics) {
+	for _, u := range in.redirectURIs {
+		if strings.Contains(u, "#") {
+			addRuleError(diags, redirectURIsPath, "redirect URI must not contain a fragment",
+				fmt.Sprintf("%q contains \"#\"; redirect URIs must not have a fragment.", u))
+		}
+	}
+	if !slices.Contains(redirectRequiredClientTypes, in.clientType) {
+		return
+	}
+	if in.redirectURIsSet && len(in.redirectURIs) == 0 {
+		addRuleError(diags, redirectURIsPath, "redirect_uris required",
+			fmt.Sprintf("`redirect_uris.redirect_uris` needs at least one URI for client_type %s.", in.clientType))
+	}
+	for _, u := range in.redirectURIs {
+		if !isAbsoluteURL(u) {
+			addRuleError(diags, redirectURIsPath, "invalid redirect URI",
+				fmt.Sprintf("%q is not a valid URL: scheme and host are required.", u))
+		}
+	}
+	for _, u := range in.logoutURLs {
+		if !isAbsoluteURL(u) {
+			addRuleError(diags, path.Root("redirect_uris").AtName("allowed_logout_urls"), "invalid logout URL",
+				fmt.Sprintf("%q is not a valid URL: scheme and host are required.", u))
+		}
+	}
+}
+
+func validateScopeRules(in appRuleInput, diags *diag.Diagnostics) {
+	if !in.allowedScopesSet || !in.defaultScopesSet {
+		return
+	}
+	for _, s := range in.defaultScopes {
+		if !slices.Contains(in.allowedScopes, s) {
+			addRuleError(diags, path.Root("scopes").AtName("default_scopes"), "default scope not allowed",
+				fmt.Sprintf("default scope %q must also be in `scopes.allowed_scopes`.", s))
+		}
+	}
+}
+
 // requiredOnCreate reports attributes app-srv requires for the client_type that are missing
-// from the configuration of a new app.
+// from the configuration of a new app, and rules that only apply to new apps (OAuth 2.1).
 func requiredOnCreate(in appRuleInput) diag.Diagnostics {
 	var diags diag.Diagnostics
 	ct := in.clientType
@@ -270,6 +327,7 @@ func requiredOnCreate(in appRuleInput) diag.Diagnostics {
 	if slices.Contains(clientAuthRequiredClientTypes, ct) && !in.authMethodSet {
 		missing(path.Root("client_auth_config"), "`client_auth_config.token_endpoint_auth_method`")
 	}
+	diags.Append(oauth21Violations(in)...)
 	switch ct {
 	case "SINGLE_PAGE":
 		if !in.grantTypesSet {
@@ -300,10 +358,33 @@ func requiredOnCreate(in appRuleInput) diag.Diagnostics {
 	return diags
 }
 
-// ModifyPlan runs the create-only presence checks. On update, omitted attributes keep the
-// value stored on the app, so they are not reported.
+// oauth21Violations reports grant / response types OAuth 2.1 forbids (registry
+// oauth.oauth_standard.oauth21.*) for interactive client types. app-srv sets oauth_standard =
+// OAuth2.1 on new interactive apps; on update the stored oauth_standard decides (see ModifyPlan).
+func oauth21Violations(in appRuleInput) diag.Diagnostics {
+	var diags diag.Diagnostics
+	ct := in.clientType
+	if !slices.Contains(clientAuthRequiredClientTypes, ct) {
+		return diags
+	}
+	for _, g := range []string{"implicit", "password"} {
+		if slices.Contains(in.grantTypes, g) {
+			addRuleError(&diags, path.Root("grant_types"), "OAuth 2.1 forbids grant type "+g,
+				fmt.Sprintf("%s apps using OAuth 2.1 cannot use the %q grant type. Remove it from `grant_types`.", ct, g))
+		}
+	}
+	if slices.Contains(in.responseTypes, responseToken) {
+		addRuleError(&diags, path.Root("response_types"), "OAuth 2.1 forbids response type token",
+			fmt.Sprintf("%s apps using OAuth 2.1 cannot use response type \"token\". Remove it from `response_types`.", ct))
+	}
+	return diags
+}
+
+// ModifyPlan runs the create-only presence checks, and the OAuth 2.1 rules: on create (new
+// interactive apps are OAuth 2.1) and on update when the stored app is OAuth 2.1. On update,
+// omitted attributes keep the value stored on the app, so they are not reported as missing.
 func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if !req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 	in, diags := readAppRuleInput(ctx, req.Config)
@@ -311,5 +392,20 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(requiredOnCreate(in)...)
+	if req.State.Raw.IsNull() {
+		resp.Diagnostics.Append(requiredOnCreate(in)...)
+		return
+	}
+	var standard types.String
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("oauth_standard"), &standard)...)
+	if standard.ValueString() == "OAuth2.1" {
+		resp.Diagnostics.Append(oauth21Violations(in)...)
+	}
+}
+
+// isAbsoluteURL mirrors cidaas-go-base-lib tools.URLFORMAT: url.Parse succeeds and the URL has
+// both a scheme and a host.
+func isAbsoluteURL(v string) bool {
+	u, err := url.Parse(v)
+	return err == nil && u.Scheme != "" && u.Host != ""
 }

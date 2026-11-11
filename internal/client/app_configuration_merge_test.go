@@ -157,3 +157,22 @@ func TestAppConfigurationUpdatePreservesUnmanagedFields(t *testing.T) {
 		t.Fatalf("identity_providers=%v", putBody["identity_providers"])
 	}
 }
+
+// oauth_standard is read only for the provider (merge:"-"): the stored value is always sent back,
+// even when the desired model carries a different or empty value.
+func TestMergeAppConfiguration_KeepsOAuthStandard(t *testing.T) {
+	t.Parallel()
+	current := mustDecodeObject(t, `{"client_name":"a","client_type":"SINGLE_PAGE","oauth_standard":"OAuth2.0"}`)
+	for _, desired := range []AppConfigurationModel{
+		{ClientName: "a", ClientType: "SINGLE_PAGE"},
+		{ClientName: "a", ClientType: "SINGLE_PAGE", OAuthStandard: "OAuth2.1"},
+	} {
+		out, err := mergeAppConfiguration(current, desired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out["oauth_standard"] != "OAuth2.0" {
+			t.Fatalf("oauth_standard = %v, want stored OAuth2.0", out["oauth_standard"])
+		}
+	}
+}

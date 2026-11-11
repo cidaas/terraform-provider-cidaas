@@ -54,7 +54,7 @@ func mergeManagedFields(dst, desired map[string]any, t reflect.Type) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		name := jsonFieldName(f)
-		if name == "" {
+		if name == "" || f.Tag.Get("merge") == "-" {
 			continue
 		}
 		ft := f.Type

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 
 	acctest "github.com/Cidaas/terraform-provider-cidaas/internal/test"
@@ -161,7 +163,7 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs+`
   client_display_name   = ""
   application_meta_data = {}
-  identity_providers    = { providers = [] }`),
+  identity_providers    = { providers = [], webfinger = "" }`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					m.expectStoredJSON(id, "client_display_name", `null`),
 					m.expectStoredJSON(id, "application_meta_data", `{"rfc7591":{"logo_uri":"https://example.com/logo.png"}}`),
@@ -177,7 +179,7 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs+`
   client_display_name   = ""
   application_meta_data = {}
-  identity_providers    = { providers = [] }`),
+  identity_providers    = { providers = [], webfinger = "" }`),
 				PlanOnly: true,
 			},
 		},
@@ -267,6 +269,97 @@ func TestAppConfigurationMock_KeepsManagedSectionsNotInConfig(t *testing.T) {
 					m.expectStoredJSON(id, "user_setup_id", `null`),
 					resource.TestCheckResourceAttr(name, "redirect_uris.allowed_logout_urls.#", "0"),
 					resource.TestCheckResourceAttr(name, "redirect_uris.allowed_web_origins.#", "1"),
+				),
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_KeepsEnabledAuthMethodAndWebfinger: enabled, client_auth_config and
+// identity_providers.webfinger set in the Admin UI are kept when the .tf does not set them
+// (found in the live SPA test of #2610: omitting client_auth_config on update made app-srv reject
+// the PUT for a PKCE app, and enabled = false was switched back to true).
+func TestAppConfigurationMock_KeepsEnabledAuthMethodAndWebfinger(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	name := "cidaas_app_configuration.test"
+	const id = "client-1"
+	withProviders := spaFlowAttrs + `
+  identity_providers = { providers = [{ provider_id = "google-social" }] }`
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: preserveConfig(server.URL, `["openid"]`, withProviders),
+				Check:  resource.TestCheckResourceAttr(name, "enabled", "true"), // default on create
+			},
+			{
+				PreConfig: func() {
+					m.setField(id, "enabled", false)
+					m.setField(id, "identity_providers", map[string]any{
+						"providers": []any{map[string]any{"provider_id": "google-social", "isProviderVisible": true}},
+						"webfinger": "no_redirection",
+					})
+				},
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, withProviders),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					m.expectStoredJSON(id, "enabled", `false`),
+					m.expectStoredJSON(id, "identity_providers",
+						`{"providers":[{"provider_id":"google-social","isProviderVisible":true}],"webfinger":"no_redirection"}`),
+					resource.TestCheckResourceAttr(name, "enabled", "false"),
+					resource.TestCheckResourceAttr(name, "identity_providers.webfinger", "no_redirection"),
+				),
+			},
+			{Config: preserveConfig(server.URL, `["openid", "profile"]`, withProviders), PlanOnly: true},
+			{
+				// client_auth_config omitted on update: the stored auth method is sent back.
+				Config: strings.Replace(preserveConfig(server.URL, `["openid", "profile"]`, withProviders),
+					`client_auth_config = { token_endpoint_auth_method = "none" }`, "", 1),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					m.expectStoredJSON(id, "client_auth_config", `{"token_endpoint_auth_method":"none"}`),
+					resource.TestCheckResourceAttr(name, "client_auth_config.token_endpoint_auth_method", "none"),
+				),
+			},
+			{
+				// Explicit values still win.
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs+`
+  enabled            = true
+  identity_providers = { providers = [{ provider_id = "google-social" }], webfinger = "" }`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					m.expectStoredJSON(id, "enabled", `true`),
+					m.expectStoredJSON(id, "identity_providers", `{"providers":[{"provider_id":"google-social","isProviderVisible":true}]}`),
+				),
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_OAuth21RulesOnUpdate: on update, implicit / password / token are
+// rejected at plan when the stored app is OAuth 2.1 (app-srv would return 400), and allowed for
+// an app switched to OAuth 2.0 in the Admin UI.
+func TestAppConfigurationMock_OAuth21RulesOnUpdate(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	name := "cidaas_app_configuration.test"
+	const id = "client-1"
+	withImplicit := strings.Replace(spaFlowAttrs, `grant_types    = ["authorization_code"]`,
+		`grant_types    = ["authorization_code", "implicit"]`, 1)
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: preserveConfig(server.URL, `["openid"]`, spaFlowAttrs),
+			},
+			{
+				PreConfig:   func() { m.setField(id, "oauth_standard", "OAuth2.1") },
+				Config:      preserveConfig(server.URL, `["openid"]`, withImplicit),
+				ExpectError: regexp.MustCompile(`OAuth 2.1 forbids grant type implicit`),
+			},
+			{
+				PreConfig: func() { m.setField(id, "oauth_standard", "OAuth2.0") },
+				Config:    preserveConfig(server.URL, `["openid"]`, withImplicit),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "oauth_standard", "OAuth2.0"),
+					m.expectStoredJSON(id, "grant_types", `["authorization_code","implicit"]`),
+					m.expectStoredJSON(id, "oauth_standard", `"OAuth2.0"`),
 				),
 			},
 		},
