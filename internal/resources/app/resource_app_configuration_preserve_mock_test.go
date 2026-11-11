@@ -176,3 +176,92 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 		},
 	})
 }
+
+// TestAppConfigurationMock_KeepsManagedSectionsNotInConfig covers the QC finding on #2610: values set in
+// the Admin UI for modelled sections (redirect URLs, scopes, grant/response types, token lifetimes,
+// authentication setup, hosted page layout, user setup) were wiped when the .tf did not set them.
+// Values the .tf does set still win (normal Terraform drift correction).
+func TestAppConfigurationMock_KeepsManagedSectionsNotInConfig(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	name := "cidaas_app_configuration.test"
+	const id = "client-1"
+	managed := `
+  grant_types    = ["authorization_code"]
+  response_types = ["code"]
+  redirect_uris   = { redirect_uris = ["https://app.example.com/cb"] }
+  token_lifetimes = { token_lifetime_in_seconds = 3600 }`
+	uiRedirects := `{"redirect_uris":["https://app.example.com/cb","https://ui.example.com/cb"],` +
+		`"allowed_logout_urls":["https://app.example.com/logout"],"allowed_web_origins":["https://app.example.com"],` +
+		`"post_logout_redirect_uris":["https://app.example.com/bye"]}`
+	uiLifetimes := `{"token_lifetime_in_seconds":7200,"refresh_token_lifetime_in_seconds":86400,` +
+		`"id_token_lifetime_in_seconds":1800,"code_lifetime_in_seconds":300}`
+	uiAuthSetup := `{"allow_guest_login":true,"is_remember_me_selected":true,"auto_login_after_register":true,` +
+		`"login_spi":{"enable_login_spi":true,"spi_url":"https://spi.example.com"}}`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: preserveConfig(server.URL, `["openid"]`, managed)},
+			{
+				PreConfig: func() {
+					var redirects, lifetimes, auth any
+					_ = json.Unmarshal([]byte(uiRedirects), &redirects)
+					_ = json.Unmarshal([]byte(uiLifetimes), &lifetimes)
+					_ = json.Unmarshal([]byte(uiAuthSetup), &auth)
+					m.setField(id, "redirect_uris", redirects)
+					m.setField(id, "token_lifetimes", lifetimes)
+					m.setField(id, "authentication_setup", auth)
+					m.setField(id, "scopes", map[string]any{"allowed_scopes": []any{"openid"}, "default_scopes": []any{"openid"}})
+					m.setField(id, "grant_types", []any{"authorization_code", "refresh_token"})
+					m.setField(id, "hosted_pages_layout_id", "layout-ui")
+					m.setField(id, "user_setup_id", "setup-ui")
+				},
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, managed),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					// .tf values win over the UI edit.
+					m.expectStoredJSON(id, "grant_types", `["authorization_code"]`),
+					// Sub-fields the .tf does not set keep the UI value.
+					m.expectStoredJSON(id, "redirect_uris", `{"redirect_uris":["https://app.example.com/cb"],`+
+						`"allowed_logout_urls":["https://app.example.com/logout"],"allowed_web_origins":["https://app.example.com"],`+
+						`"post_logout_redirect_uris":["https://app.example.com/bye"]}`),
+					m.expectStoredJSON(id, "token_lifetimes", `{"token_lifetime_in_seconds":3600,"refresh_token_lifetime_in_seconds":86400,`+
+						`"id_token_lifetime_in_seconds":1800,"code_lifetime_in_seconds":300}`),
+					m.expectStoredJSON(id, "scopes", `{"allowed_scopes":["openid","profile"],"default_scopes":["openid"]}`),
+					m.expectStoredJSON(id, "authentication_setup", uiAuthSetup),
+					m.expectStoredJSON(id, "hosted_pages_layout_id", `"layout-ui"`),
+					m.expectStoredJSON(id, "user_setup_id", `"setup-ui"`),
+					resource.TestCheckResourceAttr(name, "authentication_setup.login_spi.spi_url", "https://spi.example.com"),
+					resource.TestCheckResourceAttr(name, "hosted_pages_layout_id", "layout-ui"),
+				),
+			},
+			// No permanent diff for the kept values.
+			{Config: preserveConfig(server.URL, `["openid", "profile"]`, managed), PlanOnly: true},
+			{
+				// Removing grant_types / response_types from the .tf keeps the stored values.
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, `
+  redirect_uris   = { redirect_uris = ["https://app.example.com/cb"] }
+  token_lifetimes = { token_lifetime_in_seconds = 3600 }`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					m.expectStoredJSON(id, "grant_types", `["authorization_code"]`),
+					m.expectStoredJSON(id, "response_types", `["code"]`),
+				),
+			},
+			{
+				// Explicit empty values clear them.
+				Config: preserveConfig(server.URL, `["openid", "profile"]`, `
+  redirect_uris = {
+    redirect_uris       = ["https://app.example.com/cb"]
+    allowed_logout_urls = []
+  }
+  hosted_pages_layout_id = ""
+  user_setup_id          = ""`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					m.expectStoredJSON(id, "hosted_pages_layout_id", `null`),
+					m.expectStoredJSON(id, "user_setup_id", `null`),
+					resource.TestCheckResourceAttr(name, "redirect_uris.allowed_logout_urls.#", "0"),
+					resource.TestCheckResourceAttr(name, "redirect_uris.allowed_web_origins.#", "1"),
+				),
+			},
+		},
+	})
+}

@@ -37,7 +37,6 @@ type appConfigurationConfig struct {
 	IdentityProviders   types.Object `tfsdk:"identity_providers"`
 	// AdditionalAccessTokenPayload is a Set because claim order is irrelevant (matches cidaas_app).
 	AdditionalAccessTokenPayload types.Set    `tfsdk:"additional_access_token_payload"`
-	ClientDisplayName            types.String `tfsdk:"client_display_name"`
 	ApplicationMetaData          types.Map    `tfsdk:"application_meta_data"`
 	Owner                        types.String `tfsdk:"owner"`
 
@@ -330,23 +329,23 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 	var diags diag.Diagnostics
 
 	cfg := appConfigurationConfig{
-		ClientID:            types.StringValue(model.ClientID),
-		ClientName:          types.StringValue(model.ClientName),
-		ClientDisplayName:   stringOrNull(model.ClientDisplayName),
-		ClientType:          types.StringValue(model.ClientType),
-		OAuthStandard:       stringOrNull(model.OAuthStandard),
+		ClientID:      types.StringValue(model.ClientID),
+		ClientName:    types.StringValue(model.ClientName),
+		ClientType:    types.StringValue(model.ClientType),
+		Owner:         stringOrNull(model.Owner),
+		Enabled:       boolValueOrNull(model.Enabled),
+		GrantTypes:    stringList(model.GrantTypes),
+		ResponseTypes: stringList(model.ResponseTypes),
+		// Always known (empty when unset) so an explicit "" in config stays consistent after apply.
+		HostedPagesLayoutID: types.StringValue(model.HostedPagesLayoutID),
+		UserSetupID:         types.StringValue(model.UserSetupID),
 		ClientSecret:        stringOrNull(model.CurrentSecret()),
-		Owner:               stringOrNull(model.Owner),
-		Enabled:             boolValueOrNull(model.Enabled),
-		GrantTypes:          stringList(model.GrantTypes),
-		ResponseTypes:       stringList(model.ResponseTypes),
-		HostedPagesLayoutID: stringOrNull(model.HostedPagesLayoutID),
-		UserSetupID:         stringOrNull(model.UserSetupID),
 		// Always known (empty when unset) so an explicit `[]` in config stays consistent after apply.
 		AdditionalAccessTokenPayload: util.SetValueOrEmpty(model.AdditionalAccessTokenPayload),
 		// Always known so an explicit "" / {} in config stays consistent after apply.
 		ClientDisplayName:   types.StringValue(model.ClientDisplayName),
 		ApplicationMetaData: stringEntriesMap(model.ApplicationMetadata),
+		OAuthStandard:       stringOrNull(model.OAuthStandard),
 	}
 	secrets, d := clientSecretsList(model.ClientSecrets)
 	diags.Append(d...)
@@ -484,7 +483,8 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 		diags.Append(d...)
 		obj, d := types.ObjectValue(identityProvidersAttrTypes(), map[string]attr.Value{
 			"providers": providers,
-			"webfinger": stringOrNull(ip.Webfinger),
+			// Always known so an explicit "" in config stays consistent after apply.
+			"webfinger": types.StringValue(ip.Webfinger),
 		})
 		diags.Append(d...)
 		cfg.IdentityProviders = obj
