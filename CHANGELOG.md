@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.3]
+
+### Added
+
+- **`cidaas_app_configuration.client_display_name`** and **`oauth_standard`** (`OAuth2.0` / `OAuth2.1`), as on the deprecated `cidaas_app`. Interactive apps still default to `OAuth2.1` on create. When either attribute is omitted, the current value on the app (e.g. set in the Admin UI) is kept on update ([5673](https://gitlab.widas.de/cidaas-v2/service-management/cidaas-support/-/work_items/5673)).
+- **`cidaas_app_configuration.ownership_details.description`**: the `description` of the deprecated `cidaas_app` (app-srv `owner_ship_details.description`). When omitted, the current value on the app is kept on update ([5673](https://gitlab.widas.de/cidaas-v2/service-management/cidaas-support/-/work_items/5673)).
+- **`cidaas_app_configuration.client_secret`** / **`client_secrets`** (computed, sensitive): the client secret cidaas generates for confidential apps (`token_endpoint_auth_method` `client_secret_basic` / `client_secret_post` / `client_secret_jwt`). `client_secret` is the current secret; `client_secrets` also lists the retiring secret during rotation. Read-only, since v4 secrets are generated and rotated by cidaas ([5673](https://gitlab.widas.de/cidaas-v2/service-management/cidaas-support/-/work_items/5673)).
+
+### Fixed
+
+- **`cidaas_app_configuration`:** updates no longer reset app settings that the resource doesn't manage. app-srv `PUT /apps/{id}` is a full replace, so every `terraform apply` used to wipe values set in the Admin UI: `oauth_standard` fell back to `OAuth2.1` (rejecting `implicit` / `password` grants and response type `token`), and `client_display_name`, `jwe_enabled`, app metadata, backchannel logout / initiate login URIs, `client_auth_config.jwks_uri`, PAR / DPoP / CIBA config and NetID were cleared. The same applied to `owner_ship_details.contacts` and `owner_ship_details.groupIds` (developer-group restriction). The provider now reads the app before updating and sends unmanaged fields back unchanged. Removing a managed attribute from HCL still clears it ([5673](https://gitlab.widas.de/cidaas-v2/service-management/cidaas-support/-/work_items/5673)).
+- **`cidaas_app_configuration.client_auth_config.token_endpoint_auth_method`:** now accepts `client_secret_jwt` and `self_signed_tls_client_auth`. app-srv supports both, but the provider rejected them at plan time.
+- **v3 → v4 migration guide:** the `cidaas_app` → `cidaas_app_configuration` mapping listed `description` as a top-level attribute (it is `ownership_details.description` in v4) and omitted `client_secret`, `oauth_standard` and `additional_access_token_payload`.
+
 ## [4.1.2]
 
 ### Added

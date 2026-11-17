@@ -26,6 +26,7 @@ func TestToModelSetsOwnerClient(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
 		}),
 	}
 	diags := cfg.extract(context.Background())
@@ -76,6 +77,7 @@ func TestToModelSendsPKCECodeChallengeMethod(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
 		}),
 	}
 	diags := cfg.extract(context.Background())
@@ -140,6 +142,7 @@ func TestToModelPreservesExplicitClientID(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
 		}),
 	}
 	diags := cfg.extract(context.Background())
@@ -184,6 +187,7 @@ func TestToModelSendsIdentityProviders(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
 		}),
 		IdentityProviders: types.ObjectValueMust(identityProvidersAttrTypes(), map[string]attr.Value{
 			"providers": types.ListValueMust(providerType, []attr.Value{
