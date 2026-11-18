@@ -301,7 +301,7 @@ func (s *AppConfigurationService) Update(ctx context.Context, clientID string, m
 	}
 	var body map[string]any
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, fmt.Errorf("marshal app configuration: %w", err)
+		return nil, fmt.Errorf("unmarshal app configuration: %w", err)
 	}
 	// Terraform never writes secrets; app-srv ignores them anyway (read-only).
 	delete(body, "client_secrets")
