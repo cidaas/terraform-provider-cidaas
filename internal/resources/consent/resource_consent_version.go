@@ -167,12 +167,14 @@ var consentversionSchema = schema.Schema{
 			NestedObject: schema.NestedAttributeObject{
 				Attributes: map[string]schema.Attribute{
 					"content": schema.StringAttribute{
-						Optional:            true,
-						MarkdownDescription: "The content of the consent for the specified locale.",
+						Optional: true,
+						MarkdownDescription: "The content of the consent for the specified locale. For `consent_type = \"URL\"`, cidaas v4 accepts only an absolute http(s) URL " +
+							"or a single link such as `<a href=\"{{url}}\">Privacy policy</a>` (this is what the Admin UI stores). Set the value exactly as stored, otherwise every plan shows a diff.",
 					},
 					"locale": schema.StringAttribute{
-						Required:            true,
-						MarkdownDescription: "The locale tag (e.g. `en-US`, `de-DE`).",
+						Required: true,
+						MarkdownDescription: "The locale tag (e.g. `en-US`, `de-DE`). cidaas stores it in lower case (`de-de`); " +
+							"the provider reads it back as `de-DE`, so no diff is shown. The import identifier accepts either casing.",
 						Validators: []validator.String{
 							stringvalidator.OneOf(util.AllowedBCP47Locales...),
 						},
@@ -382,11 +384,14 @@ func (r *ConsentVersionResource) Read(ctx context.Context, req resource.ReadRequ
 			state.RequiredFields = util.SetValueOrNull(res.Data.RequiredFields)
 		}
 
+		// consent-srv stores locales lower-cased (de-DE -> de-de); keep the spelling the
+		// validator requires so the configuration doesn't show a diff on every plan (#2653).
+		locale := util.CanonicalLocale(res.Data.Locale)
 		objValue := types.ObjectValueMust(
 			consentLocalObjectType.AttrTypes,
 			map[string]attr.Value{
 				"content": util.StringValueOrNull(&res.Data.Content),
-				"locale":  util.StringValueOrNull(&res.Data.Locale),
+				"locale":  util.StringValueOrNull(&locale),
 				"url":     util.StringValueOrNull(&res.Data.URL),
 			})
 		objectValues = append(objectValues, objValue)
@@ -502,7 +507,7 @@ func (r *ConsentVersionResource) ImportState(ctx context.Context, req resource.I
 			consentLocalObjectType.AttrTypes,
 			map[string]attr.Value{
 				"content": types.StringNull(),
-				"locale":  types.StringValue(locale),
+				"locale":  types.StringValue(util.CanonicalLocale(locale)),
 				"url":     types.StringNull(),
 			})
 		objectValues = append(objectValues, objValue)
