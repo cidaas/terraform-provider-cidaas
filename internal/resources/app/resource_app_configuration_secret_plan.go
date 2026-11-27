@@ -16,12 +16,19 @@ var authMethodPath = path.Root("client_auth_config").AtName("token_endpoint_auth
 // secretMayChange reports whether an update can change the app's client secrets: the auth method
 // changes, or the app has no secret yet while the planned method needs one (the provider then lets
 // app-srv generate it, #5744). Otherwise the secrets keep their state value.
-func secretMayChange(ctx context.Context, plan tfsdk.Plan, state tfsdk.State, hasSecret bool) bool {
-	var planned, current types.String
-	if diags := plan.GetAttribute(ctx, authMethodPath, &planned); diags.HasError() {
+func secretMayChange(ctx context.Context, config tfsdk.Config, plan tfsdk.Plan, state tfsdk.State, hasSecret bool) bool {
+	var configured, planned, current types.String
+	if diags := state.GetAttribute(ctx, authMethodPath, &current); diags.HasError() {
 		return true
 	}
-	if diags := state.GetAttribute(ctx, authMethodPath, &current); diags.HasError() {
+	if diags := config.GetAttribute(ctx, authMethodPath, &configured); diags.HasError() || configured.IsUnknown() {
+		return true
+	}
+	if configured.IsNull() {
+		// Unconfigured: the method is Computed and keeps its state value (UseStateForUnknown), but
+		// that modifier may not have run yet, so the plan can still say unknown here.
+		planned = current
+	} else if diags := plan.GetAttribute(ctx, authMethodPath, &planned); diags.HasError() {
 		return true
 	}
 	if planned.IsUnknown() || !planned.Equal(current) {
@@ -59,7 +66,7 @@ func (clientSecretPlanModifier) PlanModifyString(ctx context.Context, req planmo
 	if !req.PlanValue.IsUnknown() || req.StateValue.IsUnknown() || req.ConfigValue.IsUnknown() {
 		return
 	}
-	if secretMayChange(ctx, req.Plan, req.State, !req.StateValue.IsNull() && req.StateValue.ValueString() != "") {
+	if secretMayChange(ctx, req.Config, req.Plan, req.State, !req.StateValue.IsNull() && req.StateValue.ValueString() != "") {
 		return
 	}
 	resp.PlanValue = req.StateValue
@@ -80,7 +87,7 @@ func (clientSecretsPlanModifier) PlanModifyList(ctx context.Context, req planmod
 	if req.State.Raw.IsNull() || !req.PlanValue.IsUnknown() || req.StateValue.IsUnknown() || req.ConfigValue.IsUnknown() {
 		return
 	}
-	if secretMayChange(ctx, req.Plan, req.State, len(req.StateValue.Elements()) > 0) {
+	if secretMayChange(ctx, req.Config, req.Plan, req.State, len(req.StateValue.Elements()) > 0) {
 		return
 	}
 	resp.PlanValue = req.StateValue

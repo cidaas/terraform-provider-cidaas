@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
@@ -156,23 +157,27 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				Default:  booldefault.StaticBool(true),
 			},
 			"pkce": schema.SingleNestedAttribute{
-				Optional: true,
-				Computed: true,
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
 				MarkdownDescription: "Nested PKCE object sent to and read from app-srv (`pkce`). " +
 					"Replaces the former top-level `require_pkce` / `disable_insecure_pkce_method` bools on this resource. " +
 					"`code_challenge_method = [\"S256\"]` rejects insecure `plain` (AUTH10048); " +
-					"`[\"S256\", \"PLAIN\"]` allows both methods. Computed from the API when omitted.",
+					"`[\"S256\", \"PLAIN\"]` allows both methods. When omitted, the value on the app is kept (app-srv v2.14.0+ " +
+					"enables PKCE with S256 on create for public OAuth 2.1 clients).",
 				Attributes: map[string]schema.Attribute{
 					"require_pkce": schema.BoolAttribute{
-						Optional: true,
-						Computed: true,
+						Optional:      true,
+						Computed:      true,
+						PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 						MarkdownDescription: "When `true`, clients must send `code_challenge` on `/authz-srv/authz` and PAR " +
 							"(AUTH10063 when missing). Recommended for public clients (SPA, mobile).",
 					},
 					"code_challenge_method": schema.ListAttribute{
-						Optional:    true,
-						Computed:    true,
-						ElementType: types.StringType,
+						Optional:      true,
+						Computed:      true,
+						ElementType:   types.StringType,
+						PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
 						MarkdownDescription: "Allowed PKCE code challenge methods (RFC 7636). " +
 							"`[\"S256\"]` rejects `plain` and the implicit plain default (AUTH10048). " +
 							"`[\"S256\", \"PLAIN\"]` allows both. Allowed values: `S256`, `PLAIN`.",
@@ -183,16 +188,18 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				},
 			},
 			"grant_types": schema.ListAttribute{
-				Optional:    true,
-				Computed:    true,
-				ElementType: types.StringType,
-				Default:     listdefault.StaticValue(emptyStringList()),
+				Optional:            true,
+				Computed:            true,
+				ElementType:         types.StringType,
+				MarkdownDescription: "Grant types. When omitted, app-srv v2.14.0+ sets its default on create (e.g. `authorization_code`, `client_credentials` for NON_INTERACTIVE) and the current value is kept on update.",
+				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()},
 			},
 			"response_types": schema.ListAttribute{
-				Optional:    true,
-				Computed:    true,
-				ElementType: types.StringType,
-				Default:     listdefault.StaticValue(emptyStringList()),
+				Optional:            true,
+				Computed:            true,
+				ElementType:         types.StringType,
+				MarkdownDescription: "Response types. When omitted, app-srv v2.14.0+ sets its default on create (`code` for interactive apps, none for NON_INTERACTIVE) and the current value is kept on update.",
+				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()},
 			},
 			"redirect_uris": schema.SingleNestedAttribute{
 				Optional: true,
@@ -349,15 +356,22 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				},
 			},
 			"client_auth_config": schema.SingleNestedAttribute{
-				Optional: true,
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
 				Attributes: map[string]schema.Attribute{
 					"token_endpoint_auth_method": schema.StringAttribute{
-						Optional: true,
+						Optional:      true,
+						Computed:      true,
+						PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 						MarkdownDescription: "OAuth token endpoint auth method. For `client_secret_basic`, `client_secret_post` and " +
-							"`client_secret_jwt`, or when omitted (app-srv treats an empty method as `client_secret_basic`), cidaas " +
+							"`client_secret_jwt`, or when omitted (app-srv v2.14.0+ stores `client_secret_basic`, `none` for some client types), cidaas " +
 							"generates a client secret on create, exposed as `client_secret` / `client_secrets`. Use `none` for public " +
 							"clients (no secret; required for `SAML_SP`). `private_key_jwt` and `self_signed_tls_client_auth` need " +
-							"`jwks_uri` / `jwks`, and `tls_client_auth` needs `mtls`. Configure those in the Admin UI; they are preserved on update.",
+							"`jwks_uri` / `jwks`, and `tls_client_auth` needs `mtls`. Configure those in the Admin UI; they are preserved on update. " +
+							"Switching a confidential app to `none` is rejected by app-srv while the app still has client secrets " +
+							"(\"remove client_secrets\"): delete them in the Admin UI or via the app-srv secrets API first. " +
+							"When omitted, the value on the app is kept (app-srv v2.14.0+ sets a default on create).",
 						Validators: []validator.String{
 							stringvalidator.OneOf("none", "client_secret_basic", "client_secret_post", "client_secret_jwt",
 								"private_key_jwt", "tls_client_auth", "self_signed_tls_client_auth"),

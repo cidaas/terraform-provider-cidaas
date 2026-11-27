@@ -71,13 +71,13 @@ func (s *AppConfigurationService) CreateSecret(ctx context.Context, clientID str
 	return &out.Data, nil
 }
 
-// DeleteSecret DELETEs /app-srv/apps/{clientID}/secrets/{secretID}.
+// DeleteSecret DELETEs /app-srv/apps/{clientID}/secrets/{secretID} (app-srv answers 202 Accepted).
 func (s *AppConfigurationService) DeleteSecret(ctx context.Context, clientID, secretID string) error {
 	endpoint, err := url.JoinPath(s.cfg.BaseURL, "app-srv/apps", clientID, "secrets", secretID)
 	if err != nil {
 		return err
 	}
-	if err := requestJSON(ctx, s.cfg, http.MethodDelete, endpoint, nil, nil, http.StatusOK, http.StatusNoContent); err != nil {
+	if err := requestJSON(ctx, s.cfg, http.MethodDelete, endpoint, nil, nil, http.StatusOK, http.StatusAccepted, http.StatusNoContent); err != nil {
 		return fmt.Errorf("delete client secret: %w", err)
 	}
 	return nil

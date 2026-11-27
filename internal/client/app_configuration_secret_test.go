@@ -119,7 +119,7 @@ func (f *fakeSecretAppSrv) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		f.apps[id]["client_secrets"] = kept
-		respond(http.StatusOK, true)
+		respond(http.StatusAccepted, nil) // app-srv DeleteSecret answers 202
 	default:
 		respond(http.StatusNotFound, nil)
 	}

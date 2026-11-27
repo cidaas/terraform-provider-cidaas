@@ -173,13 +173,13 @@ resource "cidaas_app_configuration" "web" {
 - `client_id` (String) OAuth client ID. Auto-generated when omitted on create. Import key.
 - `client_secret` (String, Sensitive) Current client secret of a confidential client (`client_auth_config.token_endpoint_auth_method` `client_secret_basic`, `client_secret_post` or `client_secret_jwt`, the default). Null for public clients (`none`). When omitted, cidaas generates the secret on create, or when an existing app is switched to one of these methods. Set it to use your own secret, e.g. to keep the secret of a migrated client; this needs app-srv v2.14.0 or later (older versions fail the create and the app is deleted again). Your own secret is only applied on create: app-srv can't change a secret on update, so a different value on an existing app fails at plan time. Rotate secrets in the Admin UI or via the app-srv secrets API; the next refresh picks up the new value, then update or remove `client_secret` in the configuration. Stored in the Terraform state.
 - `enabled` (Boolean)
-- `grant_types` (List of String)
+- `grant_types` (List of String) Grant types. When omitted, app-srv v2.14.0+ sets its default on create (e.g. `authorization_code`, `client_credentials` for NON_INTERACTIVE) and the current value is kept on update.
 - `hosted_pages_layout_id` (String) Reference to `cidaas_hosted_page_layout`.
 - `identity_providers` (Attributes) Identity providers users can log in with on this app (app-srv `identity_providers`). Replaces `social_providers` / `custom_providers` / `saml_providers` / `ad_providers` of the deprecated `cidaas_app`. (see [below for nested schema](#nestedatt--identity_providers))
 - `oauth_standard` (String) OAuth standard of the app: `OAuth2.0` or `OAuth2.1`. When omitted on create, cidaas uses `OAuth2.1` for interactive client types. OAuth 2.1 forbids the `implicit` and `password` grant types and the `token` response type and requires exact redirect URI matches. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update.
-- `pkce` (Attributes) Nested PKCE object sent to and read from app-srv (`pkce`). Replaces the former top-level `require_pkce` / `disable_insecure_pkce_method` bools on this resource. `code_challenge_method = ["S256"]` rejects insecure `plain` (AUTH10048); `["S256", "PLAIN"]` allows both methods. Computed from the API when omitted. (see [below for nested schema](#nestedatt--pkce))
+- `pkce` (Attributes) Nested PKCE object sent to and read from app-srv (`pkce`). Replaces the former top-level `require_pkce` / `disable_insecure_pkce_method` bools on this resource. `code_challenge_method = ["S256"]` rejects insecure `plain` (AUTH10048); `["S256", "PLAIN"]` allows both methods. When omitted, the value on the app is kept (app-srv v2.14.0+ enables PKCE with S256 on create for public OAuth 2.1 clients). (see [below for nested schema](#nestedatt--pkce))
 - `redirect_uris` (Attributes) (see [below for nested schema](#nestedatt--redirect_uris))
-- `response_types` (List of String)
+- `response_types` (List of String) Response types. When omitted, app-srv v2.14.0+ sets its default on create (`code` for interactive apps, none for NON_INTERACTIVE) and the current value is kept on update.
 - `token_lifetimes` (Attributes) Token lifetimes. app-srv v2.14.0+ fills unset values with its defaults on create; values not set here keep their current value on update. (see [below for nested schema](#nestedatt--token_lifetimes))
 - `user_setup_id` (String) Reference to `cidaas_user_setup`.
 
@@ -252,7 +252,7 @@ Optional:
 
 Optional:
 
-- `token_endpoint_auth_method` (String) OAuth token endpoint auth method. For `client_secret_basic`, `client_secret_post` and `client_secret_jwt`, or when omitted (app-srv treats an empty method as `client_secret_basic`), cidaas generates a client secret on create, exposed as `client_secret` / `client_secrets`. Use `none` for public clients (no secret; required for `SAML_SP`). `private_key_jwt` and `self_signed_tls_client_auth` need `jwks_uri` / `jwks`, and `tls_client_auth` needs `mtls`. Configure those in the Admin UI; they are preserved on update.
+- `token_endpoint_auth_method` (String) OAuth token endpoint auth method. For `client_secret_basic`, `client_secret_post` and `client_secret_jwt`, or when omitted (app-srv v2.14.0+ stores `client_secret_basic`, `none` for some client types), cidaas generates a client secret on create, exposed as `client_secret` / `client_secrets`. Use `none` for public clients (no secret; required for `SAML_SP`). `private_key_jwt` and `self_signed_tls_client_auth` need `jwks_uri` / `jwks`, and `tls_client_auth` needs `mtls`. Configure those in the Admin UI; they are preserved on update. Switching a confidential app to `none` is rejected by app-srv while the app still has client secrets ("remove client_secrets"): delete them in the Admin UI or via the app-srv secrets API first. When omitted, the value on the app is kept (app-srv v2.14.0+ sets a default on create).
 
 
 <a id="nestedatt--identity_providers"></a>

@@ -33,8 +33,15 @@ type mockAppConfigurationAPI struct {
 // serverOwnedKeys survive a PUT regardless of the request body (read-only on app-srv).
 var serverOwnedKeys = []string{"_id", "client_id", "created_time", "signing_key_config", "client_secrets"}
 
-// applyCreateDefaults mirrors app-srv v2.14.0 create (auth#3809, f6617a47): unset token
-// lifetimes and authentication setup flags are filled from app-model / tenant defaults.
+// applyCreateDefaults mirrors app-srv v2.14.0 create (auth#3809, f6617a47, app-model ApplyDefaults):
+// unset auth method, grant / response types, PKCE for public clients, token lifetimes and
+// authentication setup flags are filled from app-model / tenant defaults.
+func authMethod(app map[string]any) string {
+	cac, _ := app["client_auth_config"].(map[string]any)
+	m, _ := cac["token_endpoint_auth_method"].(string)
+	return m
+}
+
 func applyCreateDefaults(app map[string]any) {
 	fill := func(key string, defaults map[string]any) {
 		obj, _ := app[key].(map[string]any)
@@ -52,6 +59,24 @@ func applyCreateDefaults(app map[string]any) {
 		"token_lifetime_in_seconds": 86400, "refresh_token_lifetime_in_seconds": 15780000,
 		"id_token_lifetime_in_seconds": 86400, "code_lifetime_in_seconds": 300, "default_max_age": 86400,
 	})
+	if _, ok := app["client_auth_config"]; !ok {
+		app["client_auth_config"] = map[string]any{"token_endpoint_auth_method": "client_secret_basic"}
+	}
+	if gt, _ := app["grant_types"].([]any); len(gt) == 0 {
+		if app["client_type"] == "NON_INTERACTIVE" {
+			app["grant_types"] = []any{"client_credentials"}
+		} else {
+			app["grant_types"] = []any{"authorization_code"}
+		}
+	}
+	if rt, _ := app["response_types"].([]any); len(rt) == 0 && app["client_type"] != "NON_INTERACTIVE" {
+		app["response_types"] = []any{"code"}
+	}
+	if authMethod(app) == "none" && app["client_type"] != "NON_INTERACTIVE" {
+		if _, ok := app["pkce"]; !ok {
+			app["pkce"] = map[string]any{"require_pkce": true, "code_challenge_method": []any{"S256"}}
+		}
+	}
 	fill("authentication_setup", map[string]any{
 		"allow_user_level_multi_provider": true, "auto_login_after_register": false, "enable_password_less_auth": true,
 		"register_with_login_information": false, "social_business_ids": false,
