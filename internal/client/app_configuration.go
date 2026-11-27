@@ -114,6 +114,9 @@ var appConfigurationManagedSubKeys = map[string]map[string]bool{
 	// contacts and groupIds (developer-group restriction) are not modelled and are preserved.
 	"owner_ship_details": {"company_name": true, "company_address": true, "company_website": true, "description": true},
 	"identity_providers": {"providers": true, "webfinger": true},
+	// authentication_setup is Optional + Computed with UseStateForUnknown: the plan always carries
+	// the prior state, so body has this key whenever current does, and removing it from HCL keeps
+	// the server value. Sub-keys listed here are owned by Terraform; all others are preserved.
 	"authentication_setup": {
 		"verification_options_id": true, "group_selection_id": true, "group_verification_request_id": true,
 		"template_group_id": true, "allow_guest_login": true, "is_remember_me_selected": true,

@@ -94,7 +94,7 @@ func (s *AppConfigurationService) createWithGeneratedSecret(ctx context.Context,
 	created, err := s.create(ctx, public)
 	if err != nil {
 		// The public create failed for another reason; report the original error.
-		return nil, fmt.Errorf("%w (fallback create with token_endpoint_auth_method \"none\" also failed: %v)", createErr, err)
+		return nil, errors.Join(createErr, fmt.Errorf("fallback create with token_endpoint_auth_method \"none\" also failed: %w", err))
 	}
 	clientID := created.Data.ClientID
 	cleanup := func(stepErr error) error {
