@@ -53,8 +53,17 @@ func (clientSecretPlanModifier) PlanModifyString(ctx context.Context, req planmo
 		return
 	}
 	// Own secret on an existing app: app-srv applies client_secrets only on create (write-once,
-	// auth#3809) and PUT ignores it, so the configured value must match the current secret.
+	// auth#3809) and PUT ignores it, so the configured value must match the current secret. This also
+	// applies when the app has no secret (state null, e.g. a public client being switched): the update
+	// can't set the configured value, and a generated one would make the apply result inconsistent.
 	if !req.ConfigValue.IsNull() && !req.ConfigValue.IsUnknown() && !req.StateValue.IsUnknown() {
+		if req.StateValue.IsNull() {
+			resp.Diagnostics.AddAttributeError(req.Path, "client_secret can't be set on an existing app",
+				"cidaas only accepts your own client_secret when the app is created, and this app has no client secret "+
+					"yet. Remove client_secret: when token_endpoint_auth_method needs a secret, cidaas generates one on "+
+					"apply. To use your own secret, create the app with it.")
+			return
+		}
 		if !req.ConfigValue.Equal(req.StateValue) {
 			resp.Diagnostics.AddAttributeError(req.Path, "client_secret can't be changed on an existing app",
 				"cidaas only accepts your own client_secret when the app is created; an update can't set or change it. "+

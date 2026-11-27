@@ -733,3 +733,36 @@ func TestAppConfigurationMock_OwnClientSecretRejectedForPublicClient(t *testing.
 		},
 	})
 }
+
+// An own client_secret on an existing app without a secret (public client switched to a secret
+// method) can't be applied by the update: plan-time error instead of an inconsistent apply result.
+func TestAppConfigurationMock_OwnClientSecretOnAppWithoutSecret(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	cfg := func(method, secret string) string {
+		extra := fmt.Sprintf("client_auth_config = { token_endpoint_auth_method = %q }", method)
+		if secret != "" {
+			extra += fmt.Sprintf("\n  client_secret = %q", secret)
+		}
+		return mockAppConfigurationConfig(server.URL, "REGULAR_WEB", `["openid"]`, extra)
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: cfg("none", "")},
+			{
+				Config:      cfg("client_secret_post", "my-own-secret"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`client_secret can't be set on an existing app`),
+			},
+			{
+				Config: cfg("client_secret_post", ""),
+				Check: func(_ *terraform.State) error {
+					if secrets, _ := m.field("client-1", "client_secrets").([]any); len(secrets) != 1 {
+						return fmt.Errorf("want one generated secret, got %v", secrets)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
