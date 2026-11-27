@@ -26,14 +26,16 @@ type mockConsentVersionAPI struct {
 	mu      sync.Mutex
 	version *cidaas.ConsentVersionModel
 	locales map[string]cidaas.ConsentLocalModel
+	// mixedCaseLookups counts GET locale queries not sent in the stored (lower-case) form.
+	mixedCaseLookups int
 }
 
-func newMockConsentVersionAPI(t *testing.T) *httptest.Server {
+func newMockConsentVersionAPI(t *testing.T) (*mockConsentVersionAPI, *httptest.Server) {
 	t.Helper()
 	m := &mockConsentVersionAPI{locales: map[string]cidaas.ConsentLocalModel{}}
 	srv := httptest.NewServer(http.HandlerFunc(m.serve))
 	t.Cleanup(srv.Close)
-	return srv
+	return m, srv
 }
 
 func (m *mockConsentVersionAPI) serve(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +67,11 @@ func (m *mockConsentVersionAPI) serve(w http.ResponseWriter, r *http.Request) {
 		m.locales[l.Locale] = l
 		respond(l)
 	case r.Method == http.MethodGet && r.URL.Path == base+"locale/"+mockConsentVersionID:
-		l, ok := m.locales[strings.ToLower(r.URL.Query().Get("locale"))]
+		q := r.URL.Query().Get("locale")
+		if q != strings.ToLower(q) {
+			m.mixedCaseLookups++
+		}
+		l, ok := m.locales[strings.ToLower(q)]
 		if !ok {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -102,7 +108,7 @@ resource "cidaas_consent_version" "v1" {
 // back as de-DE, so there is no diff after apply, and an import with the stored (lower-case)
 // locale must match the configuration too.
 func TestConsentVersionMock_LocaleCasingNoDrift(t *testing.T) {
-	srv := newMockConsentVersionAPI(t)
+	m, srv := newMockConsentVersionAPI(t)
 	cfg := consentVersionMockConfig(srv.URL)
 	const name = "cidaas_consent_version.v1"
 	resource.Test(t, resource.TestCase{
@@ -132,4 +138,9 @@ func TestConsentVersionMock_LocaleCasingNoDrift(t *testing.T) {
 			},
 		},
 	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mixedCaseLookups != 0 {
+		t.Fatalf("%d GET locale lookups were not sent lower-cased", m.mixedCaseLookups)
+	}
 }

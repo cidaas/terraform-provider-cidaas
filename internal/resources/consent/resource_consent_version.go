@@ -353,7 +353,11 @@ func (r *ConsentVersionResource) Read(ctx context.Context, req resource.ReadRequ
 	tflog.Debug(ctx, "processing consent locales")
 
 	for i, cl := range state.consentLocale {
-		res, err := r.cidaasClient.ConsentVersion.GetLocal(ctx, state.ID.ValueString(), cl.Locale.ValueString())
+		// Casing contract (#2653): consent-srv stores locales lower-cased and lower-cases the
+		// locale query before matching (consentVersionRepo, same as the former Node service), so
+		// the lookup is case-insensitive. State holds the canonical form (de-DE); send the stored
+		// form so the lookup doesn't depend on that.
+		res, err := r.cidaasClient.ConsentVersion.GetLocal(ctx, state.ID.ValueString(), strings.ToLower(cl.Locale.ValueString()))
 		if err != nil {
 			tflog.Error(ctx, "failed to read consent version locale via API", util.H{
 				"locale_index":       i,
