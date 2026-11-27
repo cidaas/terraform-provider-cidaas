@@ -24,10 +24,39 @@ type mockAppConfigurationAPI struct {
 	mu   sync.Mutex
 	apps map[string]map[string]any
 	puts []map[string]any
+	// ignoreSuppliedSecret simulates app-srv before v2.14.0, which generates a secret on create
+	// even when the request carries client_secrets (v2.14.0+ keeps them, auth#3809).
+	ignoreSuppliedSecret bool
+	deletes              int
 }
 
 // serverOwnedKeys survive a PUT regardless of the request body (read-only on app-srv).
 var serverOwnedKeys = []string{"_id", "client_id", "created_time", "signing_key_config", "client_secrets"}
+
+// applyCreateDefaults mirrors app-srv v2.14.0 create (auth#3809, f6617a47): unset token
+// lifetimes and authentication setup flags are filled from app-model / tenant defaults.
+func applyCreateDefaults(app map[string]any) {
+	fill := func(key string, defaults map[string]any) {
+		obj, _ := app[key].(map[string]any)
+		if obj == nil {
+			obj = map[string]any{}
+		}
+		for k, v := range defaults {
+			if _, ok := obj[k]; !ok {
+				obj[k] = v
+			}
+		}
+		app[key] = obj
+	}
+	fill("token_lifetimes", map[string]any{
+		"token_lifetime_in_seconds": 86400, "refresh_token_lifetime_in_seconds": 15780000,
+		"id_token_lifetime_in_seconds": 86400, "code_lifetime_in_seconds": 300, "default_max_age": 86400,
+	})
+	fill("authentication_setup", map[string]any{
+		"allow_user_level_multi_provider": true, "auto_login_after_register": false, "enable_password_less_auth": true,
+		"register_with_login_information": false, "social_business_ids": false,
+	})
+}
 
 // applyOAuthStandardDefault mirrors app-srv helpers.ApplyOAuthStandardDefault (create and PUT):
 // interactive apps without oauth_standard become OAuth2.1.
@@ -136,6 +165,22 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	clientID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/app-srv/apps"), "/")
+	// POST /app-srv/apps/{id}/secrets generates the first secret (like app-srv CreateSecret).
+	if id, ok := strings.CutSuffix(clientID, "/secrets"); ok && r.Method == http.MethodPost {
+		app, found := m.apps[id]
+		if !found {
+			fail(http.StatusNotFound, "app not found")
+			return
+		}
+		if secrets, _ := app["client_secrets"].([]any); len(secrets) > 0 {
+			fail(http.StatusConflict, "app already has client secrets")
+			return
+		}
+		secret := map[string]any{"secret_id": "secret-api", "client_secret": "api-secret-" + id, "client_secret_issued_at": "2026-01-02T00:00:00Z"}
+		app["client_secrets"] = []any{secret}
+		respond(http.StatusCreated, map[string]any{"secret_id": "secret-api", "client_secret": "api-secret-" + id})
+		return
+	}
 	var body map[string]any
 	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
 		_ = json.Unmarshal(raw, &body)
@@ -165,13 +210,23 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 				method = v
 			}
 		}
-		if strings.HasPrefix(method, "client_secret_") {
+		if supplied, _ := body["client_secrets"].([]any); len(supplied) > 0 && !m.ignoreSuppliedSecret {
+			if method == "none" || method == "private_key_jwt" {
+				fail(http.StatusBadRequest, "client_secrets are not allowed for token_endpoint_auth_method "+method)
+				return
+			}
+			for _, s := range supplied {
+				s.(map[string]any)["secret_id"] = "secret-own"
+				s.(map[string]any)["client_secret_issued_at"] = "2026-01-01T00:00:00Z"
+			}
+		} else if strings.HasPrefix(method, "client_secret_") {
 			body["client_secrets"] = []any{map[string]any{
 				"secret_id": "secret-1", "client_secret": "generated-secret-" + id,
 				"client_secret_issued_at": "2026-01-01T00:00:00Z",
 			}}
 		}
 		applyOAuthStandardDefault(body)
+		applyCreateDefaults(body)
 		m.apps[id] = body
 		respond(http.StatusOK, body)
 	case http.MethodGet:
@@ -204,9 +259,19 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		if !validate(body) {
 			return
 		}
+		// app-srv PUT never generates a secret (app-model ValidateClientSecrets).
+		if cac, _ := body["client_auth_config"].(map[string]any); cac != nil {
+			method, _ := cac["token_endpoint_auth_method"].(string)
+			if secrets, _ := body["client_secrets"].([]any); strings.HasPrefix(method, "client_secret_") && len(secrets) == 0 {
+				// app-srv v2.14.0: the rule registry (interactive types) rejects before the oauth validator.
+				fail(http.StatusBadRequest, "rule registry required sub-document missing: app.client_secrets")
+				return
+			}
+		}
 		m.apps[clientID] = body
 		respond(http.StatusOK, body)
 	case http.MethodDelete:
+		m.deletes++
 		delete(m.apps, clientID)
 		respond(http.StatusOK, true)
 	}
@@ -500,6 +565,145 @@ resource "cidaas_app_configuration" "test" {
 					expectField("[ops@example.com]", "owner_ship_details", "contacts"),
 					expectField("[dev-group]", "owner_ship_details", "groupIds"),
 				),
+			},
+		},
+	})
+}
+
+// #5744: switching an existing public client to client_secret_post must not fail with APP10015.
+// app-srv doesn't generate a secret on PUT, so the provider generates one via POST /secrets.
+func TestAppConfigurationMock_SwitchToConfidentialGeneratesSecret(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	name := "cidaas_app_configuration.test"
+	config := func(method string) string {
+		return mockAppConfigurationConfig(server.URL, "REGULAR_WEB", `["openid"]`,
+			fmt.Sprintf("client_auth_config = { token_endpoint_auth_method = %q }", method))
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config("none"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "client_secret"),
+					resource.TestCheckResourceAttr(name, "client_secrets.#", "0"),
+				),
+			},
+			{
+				Config: config("client_secret_post"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "client_auth_config.token_endpoint_auth_method", "client_secret_post"),
+					resource.TestCheckResourceAttr(name, "client_secret", "api-secret-client-1"),
+					resource.TestCheckResourceAttr(name, "client_secrets.#", "1"),
+					func(_ *terraform.State) error {
+						if got := m.field("client-1", "client_auth_config", "token_endpoint_auth_method"); got != "client_secret_post" {
+							return fmt.Errorf("stored auth method = %v", got)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				// Re-apply: no new secret, no diff.
+				Config:   config("client_secret_post"),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func TestAppConfigurationMock_OwnClientSecret(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	name := "cidaas_app_configuration.test"
+	config := func(secret string) string {
+		return mockAppConfigurationConfig(server.URL, "REGULAR_WEB", `["openid"]`,
+			fmt.Sprintf("client_auth_config = { token_endpoint_auth_method = \"client_secret_post\" }\n  client_secret = %q", secret))
+	}
+	noSecret := mockAppConfigurationConfig(server.URL, "REGULAR_WEB", `["openid"]`,
+		`client_auth_config = { token_endpoint_auth_method = "client_secret_post" }`)
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config("my-own-secret"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "client_secret", "my-own-secret"),
+					resource.TestCheckResourceAttr(name, "client_secrets.#", "1"),
+					resource.TestCheckResourceAttr(name, "client_secrets.0.secret_id", "secret-own"),
+					func(_ *terraform.State) error {
+						secrets, _ := m.field("client-1", "client_secrets").([]any)
+						if len(secrets) != 1 || secrets[0].(map[string]any)["client_secret"] != "my-own-secret" {
+							return fmt.Errorf("stored client_secrets = %v", secrets)
+						}
+						return nil
+					},
+				),
+			},
+			// Same value again: no diff.
+			{Config: config("my-own-secret"), PlanOnly: true},
+			// A different value can't be applied by PUT: plan-time error, no API change.
+			{
+				Config:      config("another-secret"),
+				ExpectError: regexp.MustCompile(`client_secret can't be changed on an existing app`),
+			},
+			// Removing the attribute keeps the current secret (no diff, nothing sent).
+			{
+				Config: noSecret,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "client_secret", "my-own-secret"),
+					func(_ *terraform.State) error {
+						for _, put := range m.puts {
+							if _, ok := put["client_secrets"]; ok {
+								return fmt.Errorf("PUT must not send client_secrets: %v", put)
+							}
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func TestAppConfigurationMock_OwnClientSecretIgnoredByOldAppSrv(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	m.ignoreSuppliedSecret = true
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: mockAppConfigurationConfig(server.URL, "REGULAR_WEB", `["openid"]`,
+					`client_auth_config = { token_endpoint_auth_method = "client_secret_post" }
+  client_secret = "my-own-secret"`),
+				ExpectError: regexp.MustCompile(`did not keep the supplied client_secret`),
+			},
+		},
+		CheckDestroy: func(_ *terraform.State) error {
+			if len(m.apps) != 0 || m.deletes != 1 {
+				return fmt.Errorf("the app with the unknown secret must be deleted: apps=%v deletes=%d", m.apps, m.deletes)
+			}
+			return nil
+		},
+	})
+}
+
+func TestAppConfigurationMock_OwnClientSecretRejectedForPublicClient(t *testing.T) {
+	_, server := newMockAppConfigurationAPI(t)
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: mockAppConfigurationConfig(server.URL, "SINGLE_PAGE", `["openid"]`,
+					`client_auth_config = { token_endpoint_auth_method = "none" }
+  client_secret = "my-own-secret"`),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`client_secret not allowed`),
+			},
+			{
+				Config: mockAppConfigurationConfig(server.URL, "REGULAR_WEB", `["openid"]`,
+					`client_secret = ""`),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)string length must be at least 1`),
 			},
 		},
 	})
