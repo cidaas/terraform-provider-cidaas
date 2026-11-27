@@ -52,11 +52,11 @@ type AppConfigurationModel struct {
 	// ClientSecrets is write-once: app-srv v2.14.0+ keeps secrets supplied on create (auth#3809),
 	// otherwise it generates one for secret-based methods. It is never sent on update (PUT ignores
 	// it); rotate via /apps/{id}/secrets.
-	ClientSecrets []ClientSecretData `json:"client_secrets,omitempty"`
+	ClientSecrets []SecretData `json:"client_secrets,omitempty"`
 }
 
-// ClientSecretData is one appv3 client secret (current + retiring during rotation, max 2).
-type ClientSecretData struct {
+// SecretData is one appv3 client secret (current + retiring during rotation, max 2).
+type SecretData struct {
 	SecretID              string        `json:"secret_id,omitempty"`
 	ClientSecret          string        `json:"client_secret"`
 	ClientSecretIssuedAt  FlexTimestamp `json:"client_secret_issued_at,omitempty"`

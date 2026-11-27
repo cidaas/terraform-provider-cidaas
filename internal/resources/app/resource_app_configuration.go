@@ -503,7 +503,7 @@ func (r *appConfigurationResource) Create(ctx context.Context, req resource.Crea
 	}
 	// Own client secret (app-srv v2.14.0+). Unconfigured, client_secret is Computed and unknown here.
 	if !plan.ClientSecret.IsNull() && !plan.ClientSecret.IsUnknown() {
-		model.ClientSecrets = []client.ClientSecretData{{ClientSecret: plan.ClientSecret.ValueString()}}
+		model.ClientSecrets = []client.SecretData{{ClientSecret: plan.ClientSecret.ValueString()}}
 	}
 
 	res, err := r.client.AppConfiguration.Create(ctx, model)

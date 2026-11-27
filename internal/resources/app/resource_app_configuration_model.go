@@ -478,7 +478,7 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 }
 
 // clientSecretsList maps app-srv client_secrets to the computed client_secrets list (always known).
-func clientSecretsList(secrets []client.ClientSecretData) (types.List, diag.Diagnostics) {
+func clientSecretsList(secrets []client.SecretData) (types.List, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	elemType := types.ObjectType{AttrTypes: clientSecretAttrTypes()}
 	elems := make([]attr.Value, 0, len(secrets))

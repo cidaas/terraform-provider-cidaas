@@ -275,7 +275,7 @@ func TestAppConfigurationUpdate_NoSecretCallWhenPutSucceeds(t *testing.T) {
 
 func ownSecretModel() AppConfigurationModel {
 	m := confidentialModel("client_secret_post")
-	m.ClientSecrets = []ClientSecretData{{ClientSecret: "own-secret"}}
+	m.ClientSecrets = []SecretData{{ClientSecret: "own-secret"}}
 	return m
 }
 
