@@ -364,3 +364,34 @@ func TestFlattenAppConfigurationAdditionalAccessTokenPayload(t *testing.T) {
 		t.Fatalf("additional_access_token_payload=%v want empty set", cfg.AdditionalAccessTokenPayload)
 	}
 }
+
+// Values unknown in an update plan (state from an older provider, -refresh=false) are taken from
+// the app; known values and the client secret stay as planned.
+func TestFillUnknownFromApp(t *testing.T) {
+	t.Parallel()
+	app, diags := flattenAppConfiguration(client.AppConfigurationModel{
+		ClientID: "id-1", ClientName: "app", ClientType: "NON_INTERACTIVE", ClientDisplayName: "From UI",
+		HostedPagesLayoutID: "layout-1",
+		OwnershipDetails:    &client.OwnershipDetailsConfig{CompanyName: "Co", Description: "UI desc"},
+	})
+	if diags.HasError() {
+		t.Fatal(diags)
+	}
+	plan := app
+	plan.ClientName = types.StringValue("renamed")
+	plan.ClientDisplayName = types.StringUnknown()
+	plan.HostedPagesLayoutID = types.StringUnknown()
+	plan.ClientSecret = types.StringUnknown()
+	attrs := plan.OwnershipDetails.Attributes()
+	attrs["description"] = types.StringUnknown()
+	plan.OwnershipDetails = types.ObjectValueMust(ownershipDetailsAttrTypes(), attrs)
+	if !planHasUnknown(&plan) {
+		t.Fatal("planHasUnknown = false")
+	}
+	fillUnknownFromApp(&plan, app)
+	if plan.ClientDisplayName.ValueString() != "From UI" || plan.HostedPagesLayoutID.ValueString() != "layout-1" ||
+		plan.ClientName.ValueString() != "renamed" || !plan.ClientSecret.IsUnknown() ||
+		plan.OwnershipDetails.Attributes()["description"].(types.String).ValueString() != "UI desc" {
+		t.Fatalf("plan after fill: %+v", plan)
+	}
+}

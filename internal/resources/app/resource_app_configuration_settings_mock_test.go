@@ -10,7 +10,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
-// settingsConfig is a REGULAR_WEB app with base attributes plus extra.
+// settingsConfig is a REGULAR_WEB app with base attributes plus extra. extra always carries
+// ownership_details, and client_auth_config on create (plan-time validation requires it); update
+// steps leave client_auth_config out on purpose to check that the value on the app is kept.
 func settingsConfig(baseURL, extra string) string {
 	return fmt.Sprintf(`
 provider "cidaas" {

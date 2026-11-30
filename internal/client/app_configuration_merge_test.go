@@ -246,3 +246,21 @@ func TestMergeAppConfigurationKeepsUnknownPaths(t *testing.T) {
 		t.Fatalf("contacts not cleared: %v", osd)
 	}
 }
+
+// A map field unknown in the plan (application_meta_data after an upgrade from 4.1.2 with
+// -refresh=false) keeps the stored map, string entries included.
+func TestMergeAppConfigurationKeepsUnknownMap(t *testing.T) {
+	t.Parallel()
+	current := map[string]any{
+		"client_name":           "app",
+		"application_meta_data": map[string]any{"team": "payments", "rfc7591": map[string]any{"x": "y"}},
+	}
+	body, err := mergeAppConfiguration(current, AppConfigurationModel{ClientName: "app", KeepStored: []string{"application_meta_data"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := body["application_meta_data"].(map[string]any)
+	if meta["team"] != "payments" || meta["rfc7591"] == nil {
+		t.Fatalf("application_meta_data = %v", body["application_meta_data"])
+	}
+}

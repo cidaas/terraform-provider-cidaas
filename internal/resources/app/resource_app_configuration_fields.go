@@ -771,6 +771,15 @@ func (c *appConfigurationConfig) keepStoredPaths() []string {
 	if c.AuthorizationDetailsTypes.IsUnknown() {
 		out = append(out, "authorizationDetailsTypes")
 	}
+	if c.ClientDisplayName.IsUnknown() {
+		out = append(out, "client_display_name")
+	}
+	if c.ApplicationMetaData.IsUnknown() {
+		out = append(out, "application_meta_data")
+	}
+	if attrUnknown(c.OwnershipDetails, "description") {
+		out = append(out, "owner_ship_details.description")
+	}
 	if attrUnknown(c.OwnershipDetails, "contacts") {
 		out = append(out, "owner_ship_details.contacts")
 	}

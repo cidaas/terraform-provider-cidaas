@@ -164,6 +164,8 @@ func validateCiba(r *settingsReader, ct string, method effValue) {
 	endpoint := r.value(p.AtName("backchannel_client_notification_endpoint"))
 	alg := r.value(p.AtName("backchannel_authentication_request_signing_alg"))
 	userCode := r.value(p.AtName("backchannel_user_code_parameter"))
+	// alg / user_code may be unknown (references): app-srv only checks mode and endpoint
+	// (cibavalidation.Validate), so the rules below only need those two to be known.
 	if !mode.known || !endpoint.known {
 		return
 	}

@@ -13,13 +13,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -90,7 +85,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				MarkdownDescription: "Name shown to users on the login and consent pages. When omitted, the current value on the app " +
 					"(e.g. set in the Admin UI) is kept on update; set `\"\"` to clear it.",
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
+					useSettingsState{},
 				},
 			},
 			"oauth_standard": schema.StringAttribute{
@@ -104,7 +99,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 					stringvalidator.OneOf("OAuth2.0", "OAuth2.1"),
 				},
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
+					useSettingsState{},
 				},
 			},
 			"client_secret": schema.StringAttribute{
@@ -165,7 +160,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				// Not a schema Default: an app disabled in the Admin UI must stay disabled when the
 				// configuration does not set `enabled`. New apps still default to true.
 				PlanModifiers: []planmodifier.Bool{
-					boolplanmodifier.UseStateForUnknown(),
+					useSettingsState{},
 					boolTrueWhenUnknown{},
 				},
 				MarkdownDescription: "Whether the app is enabled. Defaults to `true` on create. When omitted, the current value on the app " +
@@ -174,7 +169,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 			"pkce": schema.SingleNestedAttribute{
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
+				PlanModifiers: []planmodifier.Object{useSettingsState{}},
 				MarkdownDescription: "Nested PKCE object sent to and read from app-srv (`pkce`). " +
 					"Replaces the former top-level `require_pkce` / `disable_insecure_pkce_method` bools on this resource. " +
 					"`code_challenge_method = [\"S256\"]` rejects insecure `plain` (AUTH10048); " +
@@ -184,7 +179,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 					"require_pkce": schema.BoolAttribute{
 						Optional:      true,
 						Computed:      true,
-						PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.Bool{useSettingsState{}},
 						MarkdownDescription: "When `true`, clients must send `code_challenge` on `/authz-srv/authz` and PAR " +
 							"(AUTH10063 when missing). Recommended for public clients (SPA, mobile).",
 					},
@@ -192,7 +187,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 						Optional:      true,
 						Computed:      true,
 						ElementType:   types.StringType,
-						PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.List{useSettingsState{}},
 						MarkdownDescription: "Allowed PKCE code challenge methods (RFC 7636). " +
 							"`[\"S256\"]` rejects `plain` and the implicit plain default (AUTH10048). " +
 							"`[\"S256\", \"PLAIN\"]` allows both. Allowed values: `S256`, `PLAIN`.",
@@ -207,43 +202,43 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				Computed:            true,
 				ElementType:         types.StringType,
 				MarkdownDescription: "Grant types. When omitted, app-srv v2.14.0+ sets its default on create (e.g. `authorization_code`, `client_credentials` for NON_INTERACTIVE) and the current value is kept on update.",
-				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				PlanModifiers:       []planmodifier.List{useSettingsState{}},
 			},
 			"response_types": schema.ListAttribute{
 				Optional:            true,
 				Computed:            true,
 				ElementType:         types.StringType,
 				MarkdownDescription: "Response types. When omitted, app-srv v2.14.0+ sets its default on create (`code` for interactive apps, none for NON_INTERACTIVE) and the current value is kept on update.",
-				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				PlanModifiers:       []planmodifier.List{useSettingsState{}},
 			},
 			"redirect_uris": schema.SingleNestedAttribute{
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
+				PlanModifiers: []planmodifier.Object{useSettingsState{}},
 				Attributes: map[string]schema.Attribute{
 					"redirect_uris": schema.ListAttribute{
 						Optional:      true,
 						Computed:      true,
 						ElementType:   types.StringType,
-						PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.List{useSettingsState{}},
 					},
 					"allowed_logout_urls": schema.ListAttribute{
 						Optional:      true,
 						Computed:      true,
 						ElementType:   types.StringType,
-						PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.List{useSettingsState{}},
 					},
 					"post_logout_redirect_uris": schema.ListAttribute{
 						Optional:      true,
 						Computed:      true,
 						ElementType:   types.StringType,
-						PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.List{useSettingsState{}},
 					},
 					"allowed_web_origins": schema.ListAttribute{
 						Optional:      true,
 						Computed:      true,
 						ElementType:   types.StringType,
-						PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.List{useSettingsState{}},
 					},
 				},
 			},
@@ -261,7 +256,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 						Optional:      true,
 						Computed:      true,
 						ElementType:   types.StringType,
-						PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.List{useSettingsState{}},
 					},
 				},
 			},
@@ -270,85 +265,85 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				Computed: true,
 				MarkdownDescription: "Token lifetimes. app-srv v2.14.0+ fills unset values with its defaults on create; " +
 					"values not set here keep their current value on update.",
-				PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
+				PlanModifiers: []planmodifier.Object{useSettingsState{}},
 				Attributes: map[string]schema.Attribute{
-					"token_lifetime_in_seconds":         schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
-					"refresh_token_lifetime_in_seconds": schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
-					"id_token_lifetime_in_seconds":      schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
-					"code_lifetime_in_seconds":          schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
-					"default_max_age":                   schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
+					"token_lifetime_in_seconds":         schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{useSettingsState{}}},
+					"refresh_token_lifetime_in_seconds": schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{useSettingsState{}}},
+					"id_token_lifetime_in_seconds":      schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{useSettingsState{}}},
+					"code_lifetime_in_seconds":          schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{useSettingsState{}}},
+					"default_max_age":                   schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{useSettingsState{}}},
 				},
 			},
 			"authentication_setup": schema.SingleNestedAttribute{
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
+				PlanModifiers: []planmodifier.Object{useSettingsState{}},
 				MarkdownDescription: "Per-app authentication setup on Trustdesk (v4). Set these flags on the app via Terraform; " +
 					"tenant Default Authentication Setup is not managed by this provider. app-srv v2.14.0+ fills unset flags " +
 					"from the tenant defaults on create; flags not set here keep their current value on update. " +
 					"`login_spi` is app-only. Tenant-only flags such as `net_id` are not exposed here. Requires scopes `cidaas:apps_read` / `cidaas:apps_write`.",
 				Attributes: map[string]schema.Attribute{
-					"verification_options_id":          schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-					"group_selection_id":               schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-					"group_verification_request_id":    schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-					"template_group_id":                schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-					"allow_guest_login":                schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
-					"is_remember_me_selected":          schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
-					"admin_client":                     schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
-					"is_login_success_page_enabled":    schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
-					"is_register_success_page_enabled": schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
+					"verification_options_id":          schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{useSettingsState{}}},
+					"group_selection_id":               schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{useSettingsState{}}},
+					"group_verification_request_id":    schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{useSettingsState{}}},
+					"template_group_id":                schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{useSettingsState{}}},
+					"allow_guest_login":                schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{useSettingsState{}}},
+					"is_remember_me_selected":          schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{useSettingsState{}}},
+					"admin_client":                     schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{useSettingsState{}}},
+					"is_login_success_page_enabled":    schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{useSettingsState{}}},
+					"is_register_success_page_enabled": schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{useSettingsState{}}},
 					"auto_login_after_register": schema.BoolAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+						PlanModifiers:       []planmodifier.Bool{useSettingsState{}},
 						MarkdownDescription: "Automatically log the user in after registration.",
 					},
 					"register_with_login_information": schema.BoolAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+						PlanModifiers:       []planmodifier.Bool{useSettingsState{}},
 						MarkdownDescription: "Allow registration using login information.",
 					},
 					"enable_password_less_auth": schema.BoolAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+						PlanModifiers:       []planmodifier.Bool{useSettingsState{}},
 						MarkdownDescription: "Enable passwordless authentication methods (magic link / OTP).",
 					},
 					"allow_user_level_multi_provider": schema.BoolAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+						PlanModifiers:       []planmodifier.Bool{useSettingsState{}},
 						MarkdownDescription: "Allow users to link multiple identity providers.",
 					},
 					"social_business_ids": schema.BoolAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+						PlanModifiers:       []planmodifier.Bool{useSettingsState{}},
 						MarkdownDescription: "Enable social business IDs.",
 					},
 					"login_spi": schema.SingleNestedAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
+						PlanModifiers:       []planmodifier.Object{useSettingsState{}},
 						MarkdownDescription: "Optional login SPI configuration for this app.",
 						Attributes: map[string]schema.Attribute{
 							"enable_login_spi": schema.BoolAttribute{
 								Optional:            true,
 								Computed:            true,
-								PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+								PlanModifiers:       []planmodifier.Bool{useSettingsState{}},
 								MarkdownDescription: "Enable login SPI for this app.",
 							},
 							"oauth_client_id": schema.StringAttribute{
 								Optional:            true,
 								Computed:            true,
-								PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+								PlanModifiers:       []planmodifier.String{useSettingsState{}},
 								MarkdownDescription: "OAuth client ID used by the login SPI.",
 							},
 							"spi_url": schema.StringAttribute{
 								Optional:            true,
 								Computed:            true,
-								PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+								PlanModifiers:       []planmodifier.String{useSettingsState{}},
 								MarkdownDescription: "Login SPI endpoint URL.",
 							},
 						},
@@ -359,14 +354,14 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 			"hosted_pages_layout_id": schema.StringAttribute{
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				PlanModifiers: []planmodifier.String{useSettingsState{}},
 				MarkdownDescription: "Reference to `cidaas_hosted_page_layout`. When omitted, the current value on the app " +
 					"(e.g. set in the Admin UI) is kept on update; set `\"\"` to clear it.",
 			},
 			"user_setup_id": schema.StringAttribute{
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				PlanModifiers: []planmodifier.String{useSettingsState{}},
 				MarkdownDescription: "Reference to `cidaas_user_setup`. When omitted, the current value on the app " +
 					"(e.g. set in the Admin UI) is kept on update; set `\"\"` to clear it.",
 			},
@@ -382,7 +377,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 						MarkdownDescription: "Description of the application (the `description` of the deprecated `cidaas_app`). " +
 							"When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update.",
 						PlanModifiers: []planmodifier.String{
-							stringplanmodifier.UseStateForUnknown(),
+							useSettingsState{},
 						},
 					},
 					"contacts": schema.ListAttribute{
@@ -398,14 +393,14 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 			"client_auth_config": schema.SingleNestedAttribute{
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
+				PlanModifiers: []planmodifier.Object{useSettingsState{}},
 				MarkdownDescription: "Client authentication at the token endpoint. Required on create for interactive client types. " +
 					"When omitted, the current value on the app is kept on update.",
 				Attributes: map[string]schema.Attribute{
 					"token_endpoint_auth_method": schema.StringAttribute{
 						Optional:      true,
 						Computed:      true,
-						PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.String{useSettingsState{}},
 						MarkdownDescription: "OAuth token endpoint auth method. For `client_secret_basic`, `client_secret_post` and " +
 							"`client_secret_jwt`, or when omitted (app-srv v2.14.0+ stores `client_secret_basic`, `none` for some client types), cidaas " +
 							"generates a client secret on create, exposed as `client_secret` / `client_secrets`. Use `none` for public " +
@@ -433,7 +428,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 					"When omitted, the providers and `webfinger` currently on the app (e.g. set in the Admin UI) are kept on update; " +
 					"set `providers = []` to detach all providers. netID settings are never changed by this resource.",
 				PlanModifiers: []planmodifier.Object{
-					objectplanmodifier.UseStateForUnknown(),
+					useSettingsState{},
 				},
 				Attributes: map[string]schema.Attribute{
 					"providers": schema.ListNestedAttribute{
@@ -465,7 +460,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 					"webfinger": schema.StringAttribute{
 						Optional:      true,
 						Computed:      true,
-						PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+						PlanModifiers: []planmodifier.String{useSettingsState{}},
 						MarkdownDescription: "Email-based provider routing. One of `domain_based_redirection`, `user_and_domain_based_redirection`, `no_redirection`. " +
 							"Recommended when any provider has `is_provider_visible = false`. When omitted, the current value on the app is kept; set `\"\"` to clear it.",
 						Validators: []validator.String{
@@ -483,7 +478,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 					"Not allowed for `NON_INTERACTIVE` and `SAML_SP` apps. When omitted, the current value on the app " +
 					"(e.g. set in the Admin UI) is kept on update; set `[]` to clear it.",
 				PlanModifiers: []planmodifier.Set{
-					setplanmodifier.UseStateForUnknown(),
+					useSettingsState{},
 				},
 			},
 			"application_meta_data": schema.MapAttribute{
@@ -494,7 +489,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 					"(e.g. set in the Admin UI) is kept on update; set `{}` to clear it. Non-string entries written by cidaas " +
 					"(e.g. `rfc7591` from dynamic client registration) are not shown and are never changed by this resource.",
 				PlanModifiers: []planmodifier.Map{
-					mapplanmodifier.UseStateForUnknown(),
+					useSettingsState{},
 				},
 			},
 			"application_type": schema.StringAttribute{
@@ -684,6 +679,18 @@ func (r *appConfigurationResource) Update(ctx context.Context, req resource.Upda
 	}
 	var plan appConfigurationConfig
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if !resp.Diagnostics.HasError() && planHasUnknown(&plan) {
+		// Values not in state yet (state from an older provider version, -refresh=false): take
+		// them from the app, so the update keeps them and the result matches the plan.
+		current, err := r.client.AppConfiguration.Get(ctx, plan.ClientID.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddError("Read app configuration failed", err.Error())
+			return
+		}
+		app, diags := flattenAppConfiguration(current.Data)
+		resp.Diagnostics.Append(diags...)
+		fillUnknownFromApp(&plan, app)
+	}
 	resp.Diagnostics.Append(plan.extract(ctx)...)
 	if resp.Diagnostics.HasError() {
 		return

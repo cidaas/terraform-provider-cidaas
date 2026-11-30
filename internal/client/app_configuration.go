@@ -170,6 +170,8 @@ type AuthenticationSetupConfig struct {
 }
 
 // GuestLoginGroup is one authentication_setup.allow_guest_login_groups entry.
+// Roles / DefaultRoles have no omitempty, as in app-model (shared.AllowedGroup). Terraform always
+// sends the full list from plan / state, so roles are never cleared by accident.
 type GuestLoginGroup struct {
 	GroupID      string   `json:"groupId,omitempty"`
 	Roles        []string `json:"roles"`
@@ -236,12 +238,13 @@ type OIDCClientMetadata struct {
 // OptClientSettings maps opt_client_settings. registration_client_uri / registration_access_token
 // (dynamic client registration) are managed by cidaas and not modelled, so they are preserved.
 type OptClientSettings struct {
-	SectorIdentifierURI          string `json:"sector_identifier_uri,omitempty"`
-	SubjectType                  string `json:"subject_type,omitempty"`
-	IDTokenSignedResponseAlg     string `json:"id_token_signed_response_alg,omitempty"`
-	IDTokenEncryptedResponseAlg  string `json:"id_token_encrypted_response_alg,omitempty"`
-	IDTokenEncryptedResponseEnc  string `json:"id_token_encrypted_response_enc,omitempty"`
-	UserinfoSignedResponseAlg    string `json:"userinfo_signed_response_alg,omitempty"`
+	SectorIdentifierURI         string `json:"sector_identifier_uri,omitempty"`
+	SubjectType                 string `json:"subject_type,omitempty"`
+	IDTokenSignedResponseAlg    string `json:"id_token_signed_response_alg,omitempty"`
+	IDTokenEncryptedResponseAlg string `json:"id_token_encrypted_response_alg,omitempty"`
+	IDTokenEncryptedResponseEnc string `json:"id_token_encrypted_response_enc,omitempty"`
+	UserinfoSignedResponseAlg   string `json:"userinfo_signed_response_alg,omitempty"`
+	// The mixed-case keys are the real app-srv JSON names (app-model appv3/oauth OptClientSettings).
 	UserinfoEncryptedResponseAlg string `json:"userinfo_Encrypted_Response_Alg,omitempty"`
 	UserinfoEncryptedResponseEnc string `json:"userinfo_Encrypted_Response_Enc,omitempty"`
 	RequestObjectSigningAlg      string `json:"request_object_signing_alg,omitempty"`

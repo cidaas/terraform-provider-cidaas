@@ -2,14 +2,21 @@ package app
 
 import (
 	"context"
+	"maps"
+	"reflect"
+
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 // settingsReadKey marks, in private state, that the state was written by a provider version that
-// reads the settings added in #2610 (oidc_client_metadata, jwks, contacts, ...).
+// reads the settings added in #2610 (client_display_name, application_meta_data, oidc_client_metadata,
+// jwks, contacts, ...). Released 4.1.2 and earlier don't have these attributes in state.
 const settingsReadKey = "app_settings_read"
 
 var settingsReadValue = []byte(`true`)
@@ -84,8 +91,118 @@ func (m useSettingsState) PlanModifySet(ctx context.Context, req planmodifier.Se
 	}
 }
 
+func (m useSettingsState) PlanModifyMap(ctx context.Context, req planmodifier.MapRequest, resp *planmodifier.MapResponse) {
+	if m.useState(ctx, req.State, req.Private, req.PlanValue.IsUnknown(), req.ConfigValue.IsUnknown(), req.StateValue.IsNull()) {
+		resp.PlanValue = req.StateValue
+	}
+}
+
 func (m useSettingsState) PlanModifyObject(ctx context.Context, req planmodifier.ObjectRequest, resp *planmodifier.ObjectResponse) {
 	if m.useState(ctx, req.State, req.Private, req.PlanValue.IsUnknown(), req.ConfigValue.IsUnknown(), req.StateValue.IsNull()) {
 		resp.PlanValue = req.StateValue
 	}
+}
+
+// planSkipFill are attributes that may be unknown on purpose in an update plan (a new client secret
+// may be generated); they are never filled from the app.
+var planSkipFill = map[string]bool{"client_secret": true, "client_secrets": true}
+
+// planHasUnknown reports whether an attribute of the update plan is still unknown. That happens
+// for values that aren't in state yet (state from an older provider version, -refresh=false).
+func planHasUnknown(plan *appConfigurationConfig) bool {
+	found := false
+	forEachPlanAttr(plan, func(_ string, v attr.Value) attr.Value {
+		if containsUnknown(v) {
+			found = true
+		}
+		return v
+	})
+	return found
+}
+
+// fillUnknownFromApp replaces values that are still unknown in the plan with the values on the app,
+// so the update leaves them unchanged and the result matches the plan.
+func fillUnknownFromApp(plan *appConfigurationConfig, app appConfigurationConfig) {
+	av := reflect.ValueOf(app)
+	forEachPlanAttr(plan, func(name string, v attr.Value) attr.Value {
+		for i := 0; i < av.NumField(); i++ {
+			if av.Type().Field(i).Tag.Get("tfsdk") == name {
+				if a, ok := av.Field(i).Interface().(attr.Value); ok {
+					return fillValue(v, a)
+				}
+			}
+		}
+		return v
+	})
+}
+
+func forEachPlanAttr(plan *appConfigurationConfig, fn func(name string, v attr.Value) attr.Value) {
+	pv := reflect.ValueOf(plan).Elem()
+	for i := 0; i < pv.NumField(); i++ {
+		name := pv.Type().Field(i).Tag.Get("tfsdk")
+		if name == "" || planSkipFill[name] {
+			continue
+		}
+		v, ok := pv.Field(i).Interface().(attr.Value)
+		if !ok {
+			continue
+		}
+		pv.Field(i).Set(reflect.ValueOf(fn(name, v)))
+	}
+}
+
+func containsUnknown(v attr.Value) bool {
+	if v == nil {
+		return false
+	}
+	if v.IsUnknown() {
+		return true
+	}
+	if o, ok := v.(types.Object); ok && !o.IsNull() {
+		for _, a := range o.Attributes() {
+			if containsUnknown(a) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func fillValue(p, a attr.Value) attr.Value {
+	if p == nil || a == nil {
+		return p
+	}
+	if p.IsUnknown() {
+		return a
+	}
+	po, ok1 := p.(types.Object)
+	ao, ok2 := a.(types.Object)
+	if !ok1 || !ok2 || po.IsNull() {
+		return p
+	}
+	attrs := maps.Clone(po.Attributes())
+	for k, v := range attrs {
+		var fromApp attr.Value
+		if !ao.IsNull() {
+			fromApp = ao.Attributes()[k]
+		}
+		if fromApp == nil && v.IsUnknown() {
+			// Not on the app: use a null value of the same type.
+			fromApp = nullOf(po.AttributeTypes(context.Background())[k])
+		}
+		attrs[k] = fillValue(v, fromApp)
+	}
+	obj, d := types.ObjectValue(po.AttributeTypes(context.Background()), attrs)
+	if d.HasError() {
+		return p
+	}
+	return obj
+}
+
+func nullOf(t attr.Type) attr.Value {
+	v, err := t.ValueFromTerraform(context.Background(), tftypes.NewValue(t.TerraformType(context.Background()), nil))
+	if err != nil {
+		return nil
+	}
+	return v
 }
