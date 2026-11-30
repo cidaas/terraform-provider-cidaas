@@ -454,6 +454,10 @@ func flattenAttributeMapping(m cidaas.FederationAttributeMapping, prior federati
 	return out
 }
 
+// federationSecretMask is what identity-provider-srv returns instead of oauth2.client_secret
+// (providersecret.Mask). Sending it back keeps the stored secret on the server.
+const federationSecretMask = "********"
+
 // flattenFederationOAuth2 maps the API oauth2 nest to state. The secret is stored only when managed via client_secret or on import.
 func flattenFederationOAuth2(api *cidaas.FederationOAuth2Config, prior *federationOAuth2Model, isImport bool) *federationOAuth2Model {
 	if prior == nil {
@@ -482,7 +486,14 @@ func flattenFederationOAuth2(api *cidaas.FederationOAuth2Config, prior *federati
 		out.WellknownEndpoint = types.StringNull()
 	}
 	// Only store the secret when the practitioner manages it via client_secret (or on import).
-	if known(prior.ClientSecret) || isImport {
+	// identity-provider-srv masks the secret in responses (federationSecretMask); then the prior
+	// value is kept, and on import the secret stays null because it can't be read back.
+	switch {
+	case api.ClientSecret == federationSecretMask && known(prior.ClientSecret):
+		out.ClientSecret = prior.ClientSecret
+	case api.ClientSecret == federationSecretMask:
+		// import, or not managed via client_secret: leave null
+	case known(prior.ClientSecret) || isImport:
 		out.ClientSecret = util.StringValueOrNull(&api.ClientSecret)
 	}
 	if api.ScopesConfig != nil {
