@@ -85,9 +85,9 @@ resource "cidaas_consent_version" "v1" {
 
 Required:
 
-- `locale` (String) The locale tag (e.g. `en-US`, `de-DE`).
+- `locale` (String) The locale tag (e.g. `en-US`, `de-DE`). cidaas stores it in lower case (`de-de`); the provider reads it back as `de-DE`, so no diff is shown. The import identifier accepts either casing.
 
 Optional:
 
-- `content` (String) The content of the consent for the specified locale.
+- `content` (String) The content of the consent for the specified locale. For `consent_type = "URL"`, cidaas v4 accepts only an absolute http(s) URL or a single link such as `<a href="{{url}}">Privacy policy</a>` (this is what the Admin UI stores). Set the value exactly as stored, otherwise every plan shows a diff.
 - `url` (String) The URL associated with the consent for the specified locale. Required when `consent_type` is `URL`.

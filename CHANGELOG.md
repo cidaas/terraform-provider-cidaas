@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`cidaas_consent_version`:** no more diff on `consent_locales` on every plan ([2653](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2653)). consent-srv stores locales in lower case (`de-DE` becomes `de-de`, also for versions created by Terraform), while the validator only accepts `de-DE`. The provider now reads locales back in the validator's spelling, and an import identifier with either casing (`consent_id:version_id:de-de`) matches the configuration. The docs now say which `content` values cidaas v4 accepts for `consent_type = "URL"` (an http(s) URL or a single `<a href="{{url}}">…</a>` link, as stored by the Admin UI).
+
 ## [4.1.3]
 
 ### Added

@@ -1,5 +1,7 @@
 package util
 
+import "strings"
+
 // LocaleData represents locale information including language, country, and display names.
 type LocaleData struct {
 	LocaleString    string
@@ -165,6 +167,9 @@ var Locales = []LocaleData{
 
 var localeToLanguageMap map[string]string
 
+// canonicalLocales maps a lower-cased locale tag to its spelling in [AllowedBCP47Locales].
+var canonicalLocales map[string]string
+
 // AllowedBCP47Locales is the list of known locale tags (BCP47: language subtag
 // lower case, region/script upper when present, e.g. en-US, de-DE, zh-Hant; or
 // a language-only tag like en). Matches LocaleString values in [Locales].
@@ -175,10 +180,22 @@ var AllowedBCP47Locales []string
 func init() {
 	localeToLanguageMap = make(map[string]string, len(Locales))
 	AllowedBCP47Locales = make([]string, len(Locales))
+	canonicalLocales = make(map[string]string, len(Locales))
 	for i, locale := range Locales {
 		AllowedBCP47Locales[i] = locale.LocaleString
+		canonicalLocales[strings.ToLower(locale.LocaleString)] = locale.LocaleString
 		localeToLanguageMap[locale.LocaleString] = locale.Language
 	}
+}
+
+// CanonicalLocale returns the spelling of locale used in [AllowedBCP47Locales], matched
+// case-insensitively (e.g. "de-de" -> "de-DE"). Services such as consent-srv store locales
+// lower-cased; unknown tags are returned unchanged.
+func CanonicalLocale(locale string) string {
+	if c, ok := canonicalLocales[strings.ToLower(locale)]; ok {
+		return c
+	}
+	return locale
 }
 
 // GetLanguageForLocale returns the language code for a given locale string.
