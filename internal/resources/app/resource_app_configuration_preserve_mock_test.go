@@ -13,8 +13,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
-// setField simulates an Admin UI / API change made outside Terraform.
-func (m *mockAppConfigurationAPI) setField(clientID, key string, value any) {
+// setTopField simulates an Admin UI / API change made outside Terraform.
+func (m *mockAppConfigurationAPI) setTopField(clientID, key string, value any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.apps[clientID][key] = value
@@ -107,11 +107,11 @@ func TestAppConfigurationMock_PreservesFieldsSetOutsideTerraform(t *testing.T) {
 					_ = json.Unmarshal([]byte(uiIdentityProviders), &ip)
 					_ = json.Unmarshal([]byte(uiMeta), &meta)
 					_ = json.Unmarshal([]byte(unmodeled), &par)
-					m.setField(id, "client_display_name", "Payments Portal")
-					m.setField(id, "application_meta_data", meta)
-					m.setField(id, "identity_providers", ip)
-					m.setField(id, "additional_access_token_payload", []any{"email"})
-					m.setField(id, "par_config", par)
+					m.setTopField(id, "client_display_name", "Payments Portal")
+					m.setTopField(id, "application_meta_data", meta)
+					m.setTopField(id, "identity_providers", ip)
+					m.setTopField(id, "additional_access_token_payload", []any{"email"})
+					m.setTopField(id, "par_config", par)
 				},
 				Config: preserveConfig(server.URL, `["openid", "profile"]`, spaFlowAttrs),
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -217,13 +217,13 @@ func TestAppConfigurationMock_KeepsManagedSectionsNotInConfig(t *testing.T) {
 					_ = json.Unmarshal([]byte(uiRedirects), &redirects)
 					_ = json.Unmarshal([]byte(uiLifetimes), &lifetimes)
 					_ = json.Unmarshal([]byte(uiAuthSetup), &auth)
-					m.setField(id, "redirect_uris", redirects)
-					m.setField(id, "token_lifetimes", lifetimes)
-					m.setField(id, "authentication_setup", auth)
-					m.setField(id, "scopes", map[string]any{"allowed_scopes": []any{"openid"}, "default_scopes": []any{"openid"}})
-					m.setField(id, "grant_types", []any{"authorization_code", "refresh_token"})
-					m.setField(id, "hosted_pages_layout_id", "layout-ui")
-					m.setField(id, "user_setup_id", "setup-ui")
+					m.setTopField(id, "redirect_uris", redirects)
+					m.setTopField(id, "token_lifetimes", lifetimes)
+					m.setTopField(id, "authentication_setup", auth)
+					m.setTopField(id, "scopes", map[string]any{"allowed_scopes": []any{"openid"}, "default_scopes": []any{"openid"}})
+					m.setTopField(id, "grant_types", []any{"authorization_code", "refresh_token"})
+					m.setTopField(id, "hosted_pages_layout_id", "layout-ui")
+					m.setTopField(id, "user_setup_id", "setup-ui")
 				},
 				Config: preserveConfig(server.URL, `["openid", "profile"]`, managed),
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -294,8 +294,8 @@ func TestAppConfigurationMock_KeepsEnabledAuthMethodAndWebfinger(t *testing.T) {
 			},
 			{
 				PreConfig: func() {
-					m.setField(id, "enabled", false)
-					m.setField(id, "identity_providers", map[string]any{
+					m.setTopField(id, "enabled", false)
+					m.setTopField(id, "identity_providers", map[string]any{
 						"providers": []any{map[string]any{"provider_id": "google-social", "isProviderVisible": true}},
 						"webfinger": "no_redirection",
 					})
@@ -349,12 +349,12 @@ func TestAppConfigurationMock_OAuth21RulesOnUpdate(t *testing.T) {
 				Config: preserveConfig(server.URL, `["openid"]`, spaFlowAttrs),
 			},
 			{
-				PreConfig:   func() { m.setField(id, "oauth_standard", "OAuth2.1") },
+				PreConfig:   func() { m.setTopField(id, "oauth_standard", "OAuth2.1") },
 				Config:      preserveConfig(server.URL, `["openid"]`, withImplicit),
 				ExpectError: regexp.MustCompile(`OAuth 2.1 forbids grant type implicit`),
 			},
 			{
-				PreConfig: func() { m.setField(id, "oauth_standard", "OAuth2.0") },
+				PreConfig: func() { m.setTopField(id, "oauth_standard", "OAuth2.0") },
 				Config:    preserveConfig(server.URL, `["openid"]`, withImplicit),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(name, "oauth_standard", "OAuth2.0"),

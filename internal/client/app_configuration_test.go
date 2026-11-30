@@ -139,7 +139,9 @@ func TestAppConfigurationGetNotFound(t *testing.T) {
 	}
 }
 
-func TestMergeUnmanagedAppFields(t *testing.T) {
+// Merged from #5673 onto the #2610 merge (mergeAppConfiguration): managed fields absent from the
+// model are removed, unmanaged top-level and nested fields survive, and secrets are never sent.
+func TestMergeAppConfigurationFrom5673Cases(t *testing.T) {
 	t.Parallel()
 	current := map[string]any{
 		"client_name":    "old",
@@ -152,21 +154,23 @@ func TestMergeUnmanagedAppFields(t *testing.T) {
 			"token_endpoint_auth_method": "client_secret_basic",
 			"jwks_uri":                   "https://example.com/jwks",
 		},
-		"authentication_setup": map[string]any{"allow_guest_login_groups": []any{"g"}, "admin_client": true},
-		"identity_providers":   map[string]any{"net_id": map[string]any{"client_id": "n"}, "webfinger": "no_redirection"},
+		"owner_ship_details": map[string]any{"company_name": "Old", "contacts": []any{"a@example.com"}},
 	}
-	body := map[string]any{
-		"client_name":        "new",
-		"client_auth_config": map[string]any{"token_endpoint_auth_method": "client_secret_post"},
+	body, err := mergeAppConfiguration(current, AppConfigurationModel{
+		ClientName:       "new",
+		OAuthStandard:    "OAuth2.0",
+		ClientAuthConfig: &AuthConfig{TokenEndpointAuthMethod: "client_secret_post"},
+		OwnershipDetails: &OwnershipDetailsConfig{CompanyName: "New"},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	mergeUnmanagedAppFields(body, current)
-
-	if body["client_name"] != "new" {
-		t.Fatalf("managed value overwritten: %v", body["client_name"])
+	if body["client_name"] != "new" || body["oauth_standard"] != "OAuth2.0" {
+		t.Fatalf("managed values = %v / %v", body["client_name"], body["oauth_standard"])
 	}
-	for _, k := range []string{"oauth_standard", "redirect_uris", "client_secrets"} {
+	for _, k := range []string{"redirect_uris", "client_secrets"} {
 		if _, ok := body[k]; ok {
-			t.Fatalf("managed key %s must not be copied from the current app", k)
+			t.Fatalf("%s must not be sent (absent from the model / server-owned)", k)
 		}
 	}
 	if body["jwe_enabled"] != true || body["par_config"] == nil {
@@ -176,13 +180,9 @@ func TestMergeUnmanagedAppFields(t *testing.T) {
 	if cac["token_endpoint_auth_method"] != "client_secret_post" || cac["jwks_uri"] != "https://example.com/jwks" {
 		t.Fatalf("client_auth_config = %v", cac)
 	}
-	as := body["authentication_setup"].(map[string]any)
-	if _, ok := as["admin_client"]; ok || as["allow_guest_login_groups"] == nil {
-		t.Fatalf("authentication_setup = %v", as)
-	}
-	ip := body["identity_providers"].(map[string]any)
-	if _, ok := ip["webfinger"]; ok || ip["net_id"] == nil {
-		t.Fatalf("identity_providers = %v", ip)
+	osd := body["owner_ship_details"].(map[string]any)
+	if osd["company_name"] != "New" || osd["contacts"] == nil {
+		t.Fatalf("owner_ship_details = %v (contacts must be kept)", osd)
 	}
 }
 

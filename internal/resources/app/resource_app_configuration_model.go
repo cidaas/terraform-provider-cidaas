@@ -38,7 +38,6 @@ type appConfigurationConfig struct {
 	// AdditionalAccessTokenPayload is a Set because claim order is irrelevant (matches cidaas_app).
 	AdditionalAccessTokenPayload types.Set    `tfsdk:"additional_access_token_payload"`
 	ApplicationMetaData          types.Map    `tfsdk:"application_meta_data"`
-	OAuthStandard                types.String `tfsdk:"oauth_standard"`
 	Owner                        types.String `tfsdk:"owner"`
 
 	pkce                *pkceConfig

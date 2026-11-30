@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -158,21 +159,45 @@ func TestAppConfigurationUpdatePreservesUnmanagedFields(t *testing.T) {
 	}
 }
 
-// oauth_standard is read only for the provider (merge:"-"): the stored value is always sent back,
-// even when the desired model carries a different or empty value.
+// oauth_standard is settable (#5673) and tagged merge:"keep": an empty value keeps the stored one,
+// an explicit value replaces it.
 func TestMergeAppConfiguration_KeepsOAuthStandard(t *testing.T) {
 	t.Parallel()
 	current := mustDecodeObject(t, `{"client_name":"a","client_type":"SINGLE_PAGE","oauth_standard":"OAuth2.0"}`)
-	for _, desired := range []AppConfigurationModel{
-		{ClientName: "a", ClientType: "SINGLE_PAGE"},
-		{ClientName: "a", ClientType: "SINGLE_PAGE", OAuthStandard: "OAuth2.1"},
-	} {
-		out, err := mergeAppConfiguration(current, desired)
+	for desired, want := range map[string]string{"": "OAuth2.0", "OAuth2.1": "OAuth2.1"} {
+		out, err := mergeAppConfiguration(current, AppConfigurationModel{ClientName: "a", ClientType: "SINGLE_PAGE", OAuthStandard: desired})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out["oauth_standard"] != "OAuth2.0" {
-			t.Fatalf("oauth_standard = %v, want stored OAuth2.0", out["oauth_standard"])
+		if out["oauth_standard"] != want {
+			t.Fatalf("desired %q: oauth_standard = %v, want %s", desired, out["oauth_standard"], want)
 		}
+	}
+}
+
+// #2654 / #5673: a managed object the provider doesn't send keeps its unmodeled sub-fields
+// (identity_providers.net_id), and owner_ship_details.groupIds is never touched.
+func TestMergeAppConfiguration_AbsentObjectKeepsUnmodeledSubFields(t *testing.T) {
+	t.Parallel()
+	current := mustDecodeObject(t, `{"client_name":"a","client_type":"SINGLE_PAGE",
+		"identity_providers":{"providers":[{"provider_id":"p1"}],"net_id":{"client_id":"n"}},
+		"owner_ship_details":{"company_name":"Old","groupIds":["dev-group"]}}`)
+	out, err := mergeAppConfiguration(current, AppConfigurationModel{
+		ClientName: "a", ClientType: "SINGLE_PAGE",
+		OwnershipDetails: &OwnershipDetailsConfig{CompanyName: "New"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip, ok := out["identity_providers"].(map[string]any)
+	if !ok || ip["net_id"] == nil {
+		t.Fatalf("identity_providers = %v, want net_id kept", out["identity_providers"])
+	}
+	if _, ok := ip["providers"]; ok {
+		t.Fatalf("modeled providers must be removed when identity_providers isn't sent: %v", ip)
+	}
+	osd := out["owner_ship_details"].(map[string]any)
+	if osd["company_name"] != "New" || fmt.Sprint(osd["groupIds"]) != "[dev-group]" {
+		t.Fatalf("owner_ship_details = %v", osd)
 	}
 }

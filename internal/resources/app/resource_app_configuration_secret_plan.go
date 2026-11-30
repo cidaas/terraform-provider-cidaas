@@ -11,7 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-var authMethodPath = path.Root("client_auth_config").AtName("token_endpoint_auth_method")
+// authMethodPath is declared in resource_app_configuration_validate.go.
 
 // secretMayChange reports whether an update can change the app's client secrets: the auth method
 // changes, or the app has no secret yet while the planned method needs one (the provider then lets

@@ -26,8 +26,10 @@ var appServerOwnedKeys = []string{
 // fields are overlaid onto the stored document instead:
 //   - a managed field present in desired replaces the stored value; nested objects are merged
 //     recursively so unmodeled sub-fields survive;
-//   - a managed field absent from desired (empty, omitempty) is removed, keeping the reset
-//     semantics for attributes the configuration no longer sets;
+//   - a managed field absent from desired (empty, omitempty) is removed (for an object: its
+//     modeled sub-fields; unmodeled ones such as identity_providers.net_id stay), keeping the reset
+//     semantics for attributes the configuration no longer sets, unless it is tagged
+//     merge:"keep" (then the stored value is kept);
 //   - map fields (application_meta_data) keep stored entries whose value is not a string,
 //     because Terraform only models string values;
 //   - every other stored field is sent back unchanged.
@@ -62,6 +64,10 @@ func mergeManagedFields(dst, desired map[string]any, t reflect.Type) {
 			ft = ft.Elem()
 		}
 		want, wantOK := desired[name]
+		if !wantOK && f.Tag.Get("merge") == "keep" {
+			// merge:"keep": an unset value keeps the stored one instead of resetting it.
+			continue
+		}
 
 		switch {
 		case ft.Kind() == reflect.Map:
@@ -80,6 +86,21 @@ func mergeManagedFields(dst, desired map[string]any, t reflect.Type) {
 				delete(dst, name)
 			} else {
 				dst[name] = merged
+			}
+		case !wantOK && ft.Kind() == reflect.Struct:
+			// A managed object the provider doesn't send: remove its modeled sub-fields but keep
+			// the ones it doesn't model (e.g. identity_providers.net_id set in the Admin UI).
+			stored, ok := dst[name].(map[string]any)
+			if !ok {
+				delete(dst, name)
+				continue
+			}
+			nested := maps.Clone(stored)
+			mergeManagedFields(nested, map[string]any{}, ft)
+			if len(nested) == 0 {
+				delete(dst, name)
+			} else {
+				dst[name] = nested
 			}
 		case !wantOK:
 			delete(dst, name)
