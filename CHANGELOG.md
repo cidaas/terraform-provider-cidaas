@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`cidaas_consent_version`:** no more diff on `consent_locales` on every plan ([2653](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2653)). consent-srv stores locales in lower case (`de-DE` becomes `de-de`, also for versions created by Terraform), while the validator only accepts `de-DE`. The provider now reads locales back in the validator's spelling, and an import identifier with either casing (`consent_id:version_id:de-de`) matches the configuration. The docs now say which `content` values cidaas v4 accepts for `consent_type = "URL"` (an http(s) URL or a single `<a href="{{url}}">…</a>` link, as stored by the Admin UI).
+- **`cidaas_consent_version`: "Missing required attribute" when `consent_locales.url` isn't known yet** ([2676](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2676)). `terraform validate` / `plan` failed for a `url` (or, for `SCOPES`, a `content`) built from an input variable or another resource, because the check read the not-yet-known value as an empty string. Unknown values are now skipped; only a missing or empty value is reported. Two locales that aren't known yet are no longer reported as duplicates. Duplicate locales are now detected regardless of casing (`de-DE` / `de-de`), as consent-srv stores them as one entry.
 
 ## [4.1.3]
 
