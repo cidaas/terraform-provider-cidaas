@@ -28,6 +28,9 @@ type mockAppConfigurationAPI struct {
 	// even when the request carries client_secrets (v2.14.0+ keeps them, auth#3809).
 	ignoreSuppliedSecret bool
 	deletes              int
+	// normalize, when set, rewrites a created / updated app the way app-srv stores it
+	// (e.g. omitempty fields drop false / 0 / "").
+	normalize func(app map[string]any)
 }
 
 // serverOwnedKeys survive a PUT regardless of the request body (read-only on app-srv).
@@ -252,6 +255,9 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		}
 		applyOAuthStandardDefault(body)
 		applyCreateDefaults(body)
+		if m.normalize != nil {
+			m.normalize(body)
+		}
 		m.apps[id] = body
 		respond(http.StatusOK, body)
 	case http.MethodGet:
@@ -292,6 +298,9 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 				fail(http.StatusBadRequest, "rule registry required sub-document missing: app.client_secrets")
 				return
 			}
+		}
+		if m.normalize != nil {
+			m.normalize(body)
 		}
 		m.apps[clientID] = body
 		respond(http.StatusOK, body)

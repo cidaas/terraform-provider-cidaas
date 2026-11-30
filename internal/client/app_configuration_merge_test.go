@@ -201,3 +201,48 @@ func TestMergeAppConfiguration_AbsentObjectKeepsUnmodeledSubFields(t *testing.T)
 		t.Fatalf("owner_ship_details = %v", osd)
 	}
 }
+
+// Values unknown in the plan (no state yet, e.g. provider upgrade with -refresh=false) keep the
+// stored value instead of being removed by the update.
+func TestMergeAppConfigurationKeepsUnknownPaths(t *testing.T) {
+	t.Parallel()
+	current := map[string]any{
+		"client_name":               "app",
+		"authorizationDetailsTypes": []any{"payment"},
+		"owner_ship_details":        map[string]any{"company_name": "Co", "contacts": []any{"a@example.com"}},
+		"client_auth_config":        map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": "https://example.com/jwks"},
+		"oidc_client_metadata":      map[string]any{"initiate_login_uri": "https://example.com/login", "client_uri": "https://example.com"},
+	}
+	body, err := mergeAppConfiguration(current, AppConfigurationModel{
+		ClientName:         "app",
+		OwnershipDetails:   &OwnershipDetailsConfig{CompanyName: "Co"},
+		ClientAuthConfig:   &AuthConfig{TokenEndpointAuthMethod: "private_key_jwt"},
+		OIDCClientMetadata: &OIDCClientMetadata{InitiateLoginURI: "https://example.com/new"},
+		KeepStored: []string{"authorizationDetailsTypes", "owner_ship_details.contacts", "client_auth_config.jwks_uri",
+			"oidc_client_metadata.client_uri"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["authorizationDetailsTypes"] == nil {
+		t.Fatalf("authorizationDetailsTypes removed: %v", body)
+	}
+	if osd := body["owner_ship_details"].(map[string]any); osd["contacts"] == nil {
+		t.Fatalf("contacts removed: %v", osd)
+	}
+	if cac := body["client_auth_config"].(map[string]any); cac["jwks_uri"] != "https://example.com/jwks" {
+		t.Fatalf("jwks_uri removed: %v", cac)
+	}
+	meta := body["oidc_client_metadata"].(map[string]any)
+	if meta["client_uri"] != "https://example.com" || meta["initiate_login_uri"] != "https://example.com/new" {
+		t.Fatalf("oidc_client_metadata = %v", meta)
+	}
+	// Without KeepStored, a managed sub-field missing from the model is removed (clearing works).
+	body, _ = mergeAppConfiguration(current, AppConfigurationModel{
+		ClientName:       "app",
+		OwnershipDetails: &OwnershipDetailsConfig{CompanyName: "Co"},
+	})
+	if osd := body["owner_ship_details"].(map[string]any); osd["contacts"] != nil {
+		t.Fatalf("contacts not cleared: %v", osd)
+	}
+}

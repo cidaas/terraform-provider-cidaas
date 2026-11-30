@@ -44,15 +44,20 @@ func mergeAppConfiguration(current map[string]any, desired AppConfigurationModel
 	}
 	out := make(map[string]any, len(current)+len(desiredMap))
 	maps.Copy(out, current)
-	mergeManagedFields(out, desiredMap, reflect.TypeOf(desired))
+	keep := make(map[string]bool, len(desired.KeepStored))
+	for _, k := range desired.KeepStored {
+		keep[k] = true
+	}
+	mergeManagedFields(out, desiredMap, reflect.TypeOf(desired), "", keep)
 	for _, k := range appServerOwnedKeys {
 		delete(out, k)
 	}
 	return out, nil
 }
 
-// mergeManagedFields overlays desired onto dst for every JSON field declared on t.
-func mergeManagedFields(dst, desired map[string]any, t reflect.Type) {
+// mergeManagedFields overlays desired onto dst for every JSON field declared on t. prefix is the
+// JSON path of dst; fields listed in keep and absent from desired keep their stored value.
+func mergeManagedFields(dst, desired map[string]any, t reflect.Type, prefix string, keep map[string]bool) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		name := jsonFieldName(f)
@@ -64,7 +69,8 @@ func mergeManagedFields(dst, desired map[string]any, t reflect.Type) {
 			ft = ft.Elem()
 		}
 		want, wantOK := desired[name]
-		if !wantOK && f.Tag.Get("merge") == "keep" {
+		fieldPath := prefix + name
+		if !wantOK && (f.Tag.Get("merge") == "keep" || keep[fieldPath]) {
 			// merge:"keep": an unset value keeps the stored one instead of resetting it.
 			continue
 		}
@@ -96,7 +102,7 @@ func mergeManagedFields(dst, desired map[string]any, t reflect.Type) {
 				continue
 			}
 			nested := maps.Clone(stored)
-			mergeManagedFields(nested, map[string]any{}, ft)
+			mergeManagedFields(nested, map[string]any{}, ft, fieldPath+".", keep)
 			if len(nested) == 0 {
 				delete(dst, name)
 			} else {
@@ -112,7 +118,7 @@ func mergeManagedFields(dst, desired map[string]any, t reflect.Type) {
 				continue
 			}
 			nested := maps.Clone(stored)
-			mergeManagedFields(nested, wantMap, ft)
+			mergeManagedFields(nested, wantMap, ft, fieldPath+".", keep)
 			dst[name] = nested
 		default:
 			dst[name] = want

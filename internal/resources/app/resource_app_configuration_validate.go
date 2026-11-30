@@ -392,6 +392,7 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	resp.Diagnostics.Append(validatePlannedSettings(ctx, req.Config, req.Plan, req.State.Raw.IsNull())...)
 	if req.State.Raw.IsNull() {
 		resp.Diagnostics.Append(requiredOnCreate(in)...)
 		return

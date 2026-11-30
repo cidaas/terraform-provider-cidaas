@@ -154,13 +154,14 @@ func TestMergeAppConfigurationFrom5673Cases(t *testing.T) {
 			"token_endpoint_auth_method": "client_secret_basic",
 			"jwks_uri":                   "https://example.com/jwks",
 		},
-		"owner_ship_details": map[string]any{"company_name": "Old", "contacts": []any{"a@example.com"}},
+		"owner_ship_details": map[string]any{"company_name": "Old", "groupIds": []any{"dev-group"}},
 	}
 	body, err := mergeAppConfiguration(current, AppConfigurationModel{
 		ClientName:       "new",
 		OAuthStandard:    "OAuth2.0",
-		ClientAuthConfig: &AuthConfig{TokenEndpointAuthMethod: "client_secret_post"},
 		OwnershipDetails: &OwnershipDetailsConfig{CompanyName: "New"},
+		// jwks_uri is modeled since #2610: Terraform sends the value from state when it is not configured.
+		ClientAuthConfig: &AuthConfig{TokenEndpointAuthMethod: "client_secret_post", JwksURI: "https://example.com/jwks"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +182,8 @@ func TestMergeAppConfigurationFrom5673Cases(t *testing.T) {
 		t.Fatalf("client_auth_config = %v", cac)
 	}
 	osd := body["owner_ship_details"].(map[string]any)
-	if osd["company_name"] != "New" || osd["contacts"] == nil {
-		t.Fatalf("owner_ship_details = %v (contacts must be kept)", osd)
+	if osd["company_name"] != "New" || osd["groupIds"] == nil {
+		t.Fatalf("owner_ship_details = %v (groupIds must be kept)", osd)
 	}
 }
 

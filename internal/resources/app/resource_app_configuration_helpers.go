@@ -86,6 +86,7 @@ func ownershipDetailsAttrTypes() map[string]attr.Type {
 		"company_address": types.StringType,
 		"company_website": types.StringType,
 		"description":     types.StringType,
+		"contacts":        types.ListType{ElemType: types.StringType},
 	}
 }
 
@@ -106,6 +107,7 @@ func authenticationSetupAttrTypes() map[string]attr.Type {
 		"allow_user_level_multi_provider":  types.BoolType,
 		"social_business_ids":              types.BoolType,
 		"login_spi":                        types.ObjectType{AttrTypes: loginSpiAttrTypes()},
+		"allow_guest_login_groups":         specAttrType(guestLoginGroupsField),
 	}
 }
 
@@ -118,9 +120,7 @@ func loginSpiAttrTypes() map[string]attr.Type {
 }
 
 func clientAuthConfigAttrTypes() map[string]attr.Type {
-	return map[string]attr.Type{
-		"token_endpoint_auth_method": types.StringType,
-	}
+	return specAttrTypes(clientAuthConfigSpec())
 }
 
 func signingKeyConfigAttrTypes() map[string]attr.Type {

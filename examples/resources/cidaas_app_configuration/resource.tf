@@ -7,10 +7,9 @@
 # Provider: cidaas_version = "4.x"
 
 resource "cidaas_app_configuration" "example" {
-  client_name         = "terraform-example-spa"
-  client_display_name = "Terraform Example SPA"
-  client_type         = "SINGLE_PAGE"
-  enabled             = true
+  client_name = "terraform-example-spa"
+  client_type = "SINGLE_PAGE"
+  enabled     = true
 
   # "OAuth2.1" (default for interactive apps) or "OAuth2.0". OAuth 2.1 forbids implicit/password grants
   # and response_type token. Omit to keep the value set on the app.
@@ -144,6 +143,49 @@ resource "cidaas_app_configuration" "web" {
     company_name    = "Example Corp"
     company_address = "1 Example Way"
     company_website = "https://example.com"
+  }
+
+  scopes = {
+    allowed_scopes = ["openid", "profile", "email"]
+  }
+}
+
+# Web app using private_key_jwt with its own keys, back-channel logout, third-party initiated
+# login, encrypted ID tokens and PAR (#2610). Settings left out keep their value on the app.
+resource "cidaas_app_configuration" "secure_web" {
+  client_name    = "terraform-example-secure-web"
+  client_type    = "REGULAR_WEB"
+  grant_types    = ["authorization_code", "refresh_token"]
+  response_types = ["code"]
+
+  client_auth_config = {
+    token_endpoint_auth_method      = "private_key_jwt"
+    token_endpoint_auth_signing_alg = "RS256"
+    jwks_uri                        = "https://example.com/.well-known/jwks.json"
+  }
+  jwe_enabled = true
+
+  oidc_client_metadata = {
+    initiate_login_uri                  = "https://example.com/login"
+    client_uri                          = "https://example.com"
+    backchannel_logout_uri              = "https://example.com/backchannel-logout"
+    backchannel_logout_session_required = true
+  }
+
+  par_config = {
+    enabled                               = true
+    require_pushed_authorization_requests = true
+  }
+
+  redirect_uris = {
+    redirect_uris = ["https://example.com/callback"]
+  }
+
+  ownership_details = {
+    company_name    = "Example Corp"
+    company_address = "1 Example Way"
+    company_website = "https://example.com"
+    contacts        = ["admin@example.com"]
   }
 
   scopes = {

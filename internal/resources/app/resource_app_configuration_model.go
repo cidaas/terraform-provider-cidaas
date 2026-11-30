@@ -39,6 +39,17 @@ type appConfigurationConfig struct {
 	AdditionalAccessTokenPayload types.Set    `tfsdk:"additional_access_token_payload"`
 	ApplicationMetaData          types.Map    `tfsdk:"application_meta_data"`
 	Owner                        types.String `tfsdk:"owner"`
+	// Settings previously only kept on update (#2610); see resource_app_configuration_fields.go.
+	ApplicationType           types.String `tfsdk:"application_type"`
+	JweEnabled                types.Bool   `tfsdk:"jwe_enabled"`
+	AuthorizationDetailsTypes types.Set    `tfsdk:"authorization_details_types"`
+	OIDCClientMetadata        types.Object `tfsdk:"oidc_client_metadata"`
+	OptClientSettings         types.Object `tfsdk:"opt_client_settings"`
+	PARConfig                 types.Object `tfsdk:"par_config"`
+	DPoPConfig                types.Object `tfsdk:"dpop_config"`
+	CibaConfig                types.Object `tfsdk:"ciba_config"`
+	DeepLinkConfig            types.Object `tfsdk:"deep_link_config"`
+	NativeToWebSSOSettings    types.Object `tfsdk:"native_to_web_sso_settings"`
 
 	pkce                *pkceConfig
 	redirectURIs        *redirectURIsConfig
@@ -73,7 +84,11 @@ type pkceConfig struct {
 
 // clientAuthConfigBlock is the Terraform nested block for client_auth_config.
 type clientAuthConfigBlock struct {
-	TokenEndpointAuthMethod types.String `tfsdk:"token_endpoint_auth_method"`
+	TokenEndpointAuthMethod     types.String `tfsdk:"token_endpoint_auth_method"`
+	TokenEndpointAuthSigningAlg types.String `tfsdk:"token_endpoint_auth_signing_alg"`
+	JwksURI                     types.String `tfsdk:"jwks_uri"`
+	Jwks                        types.String `tfsdk:"jwks"`
+	MTLS                        types.Object `tfsdk:"mtls"`
 }
 
 // redirectURIsConfig is the Terraform nested block for redirect_uris.
@@ -116,6 +131,7 @@ type authenticationSetupConfig struct {
 	AllowUserLevelMultiProvider  types.Bool   `tfsdk:"allow_user_level_multi_provider"`
 	SocialBusinessIDs            types.Bool   `tfsdk:"social_business_ids"`
 	LoginSpi                     types.Object `tfsdk:"login_spi"`
+	AllowGuestLoginGroups        types.List   `tfsdk:"allow_guest_login_groups"`
 
 	loginSpi *loginSpiConfig
 }
@@ -132,6 +148,7 @@ type ownershipDetailsConfig struct {
 	CompanyAddress types.String `tfsdk:"company_address"`
 	CompanyWebsite types.String `tfsdk:"company_website"`
 	Description    types.String `tfsdk:"description"`
+	Contacts       types.List   `tfsdk:"contacts"`
 }
 
 // extract decodes nested Terraform object attributes into typed helper structs on c.
@@ -240,13 +257,20 @@ func (c *appConfigurationConfig) toModel(ctx context.Context) (client.AppConfigu
 			CompanyAddress: c.ownershipDetails.CompanyAddress.ValueString(),
 			CompanyWebsite: c.ownershipDetails.CompanyWebsite.ValueString(),
 			Description:    c.ownershipDetails.Description.ValueString(),
+			Contacts:       util.ListToStrings(c.ownershipDetails.Contacts),
 		}
 	}
-	if c.clientAuthConfig != nil && !c.clientAuthConfig.TokenEndpointAuthMethod.IsNull() && !c.clientAuthConfig.TokenEndpointAuthMethod.IsUnknown() {
-		model.ClientAuthConfig = &client.AuthConfig{
-			TokenEndpointAuthMethod: c.clientAuthConfig.TokenEndpointAuthMethod.ValueString(),
+	if c.clientAuthConfig != nil {
+		auth := &client.AuthConfig{}
+		ok, d := specObjectToClient(c.ClientAuthConfig, clientAuthConfigSpec(), auth)
+		diags.Append(d...)
+		if ok && (auth.TokenEndpointAuthMethod != "" || auth.TokenEndpointAuthSigningAlg != "" || auth.JwksURI != "" ||
+			len(auth.Jwks) > 0 || auth.MTLS != nil) {
+			model.ClientAuthConfig = auth
 		}
 	}
+	diags.Append(c.extraSettingsToModel(&model)...)
+	model.KeepStored = c.keepStoredPaths()
 	if c.identityProviders != nil {
 		model.IdentityProviders = identityProvidersToClient(c.identityProviders)
 	}
@@ -314,6 +338,7 @@ func authenticationSetupToClient(cfg *authenticationSetupConfig) *client.Authent
 		AllowUserLevelMultiProvider:  boolPtr(cfg.AllowUserLevelMultiProvider),
 		SocialBusinessIDs:            boolPtr(cfg.SocialBusinessIDs),
 	}
+	out.AllowGuestLoginGroups = guestLoginGroupsToClient(cfg.AllowGuestLoginGroups)
 	if cfg.loginSpi != nil {
 		out.LoginSpi = &client.LoginSPIConfig{
 			EnableLoginSpi: boolPtr(cfg.loginSpi.EnableLoginSpi),
@@ -416,6 +441,9 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 			"social_business_ids":              boolValueOrNull(a.SocialBusinessIDs),
 			"login_spi":                        types.ObjectNull(loginSpiAttrTypes()),
 		}
+		groups, d := guestLoginGroupsValue(a.AllowGuestLoginGroups)
+		diags.Append(d...)
+		vals["allow_guest_login_groups"] = groups
 		if a.LoginSpi != nil {
 			spi, d := types.ObjectValue(loginSpiAttrTypes(), map[string]attr.Value{
 				"enable_login_spi": boolValueOrNull(a.LoginSpi.EnableLoginSpi),
@@ -438,20 +466,19 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 			"company_address": types.StringValue(o.CompanyAddress),
 			"company_website": types.StringValue(o.CompanyWebsite),
 			"description":     stringOrNull(o.Description),
+			"contacts":        stringListOrNull(o.Contacts),
 		})
 		diags.Append(d...)
 		cfg.OwnershipDetails = obj
 	}
-	// Only fields Terraform doesn't manage (e.g. jwks_uri set in the Admin UI) ⇒ null, so they don't create drift.
-	if model.ClientAuthConfig != nil && model.ClientAuthConfig.TokenEndpointAuthMethod != "" {
-		obj, d := types.ObjectValue(clientAuthConfigAttrTypes(), map[string]attr.Value{
-			"token_endpoint_auth_method": stringOrNull(model.ClientAuthConfig.TokenEndpointAuthMethod),
-		})
-		diags.Append(d...)
-		cfg.ClientAuthConfig = obj
-	} else {
-		cfg.ClientAuthConfig = types.ObjectNull(clientAuthConfigAttrTypes())
+	obj, d := specObjectFromClient(model.ClientAuthConfig, clientAuthConfigSpec())
+	diags.Append(d...)
+	if obj.IsNull() || specEmpty(obj.Attributes(), clientAuthConfigSpec()) {
+		// Only fields Terraform doesn't manage ⇒ null, so they don't create drift.
+		obj = types.ObjectNull(clientAuthConfigAttrTypes())
 	}
+	cfg.ClientAuthConfig = obj
+	diags.Append(cfg.flattenExtraSettings(model)...)
 	if model.SigningKeyConfig != nil {
 		obj, d := types.ObjectValue(signingKeyConfigAttrTypes(), map[string]attr.Value{
 			"active_kid": stringOrNull(model.SigningKeyConfig.ActiveKID),
@@ -520,5 +547,5 @@ func authenticationSetupEmpty(a *client.AuthenticationSetupConfig) bool {
 		a.TemplateGroupID == "" && a.AllowGuestLogin == nil && a.IsRememberMeSelected == nil && a.AdminClient == nil &&
 		a.IsLoginSuccessPageEnabled == nil && a.IsRegisterSuccessPageEnabled == nil && a.AutoLoginAfterRegister == nil &&
 		a.RegisterWithLoginInformation == nil && a.EnablePasswordLessAuth == nil && a.AllowUserLevelMultiProvider == nil &&
-		a.SocialBusinessIDs == nil && a.LoginSpi == nil
+		a.SocialBusinessIDs == nil && a.LoginSpi == nil && len(a.AllowGuestLoginGroups) == 0
 }

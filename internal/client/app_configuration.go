@@ -53,10 +53,29 @@ type AppConfigurationModel struct {
 	// ApplicationMetadata is free-form app metadata. Values may be non-strings (e.g. the
 	// "rfc7591" object written by dynamic client registration), hence map[string]any.
 	ApplicationMetadata map[string]any `json:"application_meta_data,omitempty"`
+	// ApplicationType is the OIDC application_type (WEB / NATIVE).
+	ApplicationType string `json:"application_type,omitempty" merge:"keep"`
+	// JweEnabled requests encrypted ID tokens / responses (needs client keys: jwks_uri or jwks).
+	JweEnabled *bool `json:"jwe_enabled,omitempty" merge:"keep"`
+	// AuthorizationDetailsTypes lists RFC 9396 authorization_details types the app may request.
+	AuthorizationDetailsTypes []string `json:"authorizationDetailsTypes,omitempty"`
+	// The settings below are Optional + Computed in Terraform: an omitted block is sent from state,
+	// and merge:"keep" keeps the stored value whenever the provider sends none (e.g. -refresh=false).
+	OIDCClientMetadata     *OIDCClientMetadata     `json:"oidc_client_metadata,omitempty" merge:"keep"`
+	OptClientSettings      *OptClientSettings      `json:"opt_client_settings,omitempty" merge:"keep"`
+	PARConfig              *PARConfig              `json:"par_config,omitempty" merge:"keep"`
+	DPoPConfig             *DPoPConfig             `json:"dpop_config,omitempty" merge:"keep"`
+	CibaConfig             *CibaConfig             `json:"ciba_config,omitempty" merge:"keep"`
+	DeepLinkConfig         *DeepLinkConfig         `json:"deep_link_config,omitempty" merge:"keep"`
+	NativeToWebSSOSettings *NativeToWebSSOSettings `json:"native_to_web_sso_settings,omitempty" merge:"keep"`
 	// ClientSecrets is write-once: app-srv v2.14.0+ keeps secrets supplied on create (auth#3809),
 	// otherwise it generates one for secret-based methods. It is never sent on update (PUT ignores
 	// it, and mergeAppConfiguration drops it, merge:"-"); rotate via /apps/{id}/secrets.
 	ClientSecrets []SecretData `json:"client_secrets,omitempty" merge:"-"`
+	// KeepStored lists JSON paths (e.g. "owner_ship_details.contacts") whose value is unknown in
+	// the plan: the update keeps the stored value instead of removing it. This happens when state
+	// has no value yet, e.g. after a provider upgrade with -refresh=false.
+	KeepStored []string `json:"-"`
 }
 
 // SecretData is one appv3 client secret (current + retiring during rotation, max 2).
@@ -146,6 +165,15 @@ type AuthenticationSetupConfig struct {
 	AllowUserLevelMultiProvider  *bool           `json:"allow_user_level_multi_provider,omitempty"`
 	SocialBusinessIDs            *bool           `json:"social_business_ids,omitempty"`
 	LoginSpi                     *LoginSPIConfig `json:"login_spi,omitempty"`
+	// AllowGuestLoginGroups are the groups and roles assigned on guest login.
+	AllowGuestLoginGroups []GuestLoginGroup `json:"allow_guest_login_groups,omitempty"`
+}
+
+// GuestLoginGroup is one authentication_setup.allow_guest_login_groups entry.
+type GuestLoginGroup struct {
+	GroupID      string   `json:"groupId,omitempty"`
+	Roles        []string `json:"roles"`
+	DefaultRoles []string `json:"default_roles"`
 }
 
 // LoginSPIConfig maps authentication_setup.login_spi.
@@ -162,6 +190,8 @@ type OwnershipDetailsConfig struct {
 	CompanyWebsite string `json:"company_website"`
 	// Description maps the legacy cidaas_app `description` (app-srv maps it to owner_ship_details.description).
 	Description string `json:"description,omitempty"`
+	// Contacts are contact e-mail addresses of the app owner.
+	Contacts []string `json:"contacts,omitempty"`
 	// GroupIDs (developer-group restriction) is not managed by cidaas_app_configuration: merge:"-"
 	// always sends the stored value back.
 	GroupIDs []string `json:"groupIds,omitempty" merge:"-"`
@@ -170,6 +200,87 @@ type OwnershipDetailsConfig struct {
 // AuthConfig maps client_auth_config (OAuth client authentication).
 type AuthConfig struct {
 	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method,omitempty"`
+	// TokenEndpointAuthSigningAlg is the signing alg for private_key_jwt / client_secret_jwt.
+	TokenEndpointAuthSigningAlg string `json:"token_endpoint_auth_signing_alg,omitempty"`
+	// JwksURI and Jwks hold the client's public keys (mutually exclusive). Required for
+	// private_key_jwt, self_signed_tls_client_auth and jwe_enabled.
+	JwksURI string `json:"jwks_uri,omitempty"`
+	// Jwks is an inline JWK Set ({"keys":[...]}), kept as raw JSON.
+	Jwks json.RawMessage `json:"jwks,omitempty"`
+	// MTLS is required for tls_client_auth (RFC 8705).
+	MTLS *MTLSConfig `json:"mtls,omitempty"`
+}
+
+// MTLSConfig maps client_auth_config.mtls.
+type MTLSConfig struct {
+	TrustStoreIDs                   []string        `json:"trust_store_ids,omitempty"`
+	Identifier                      *MTLSIdentifier `json:"identifier,omitempty"`
+	TLSCertificateBoundAccessTokens *bool           `json:"tls_client_certificate_bound_access_tokens,omitempty"`
+}
+
+// MTLSIdentifier is the certificate attribute a tls_client_auth client is bound to.
+type MTLSIdentifier struct {
+	// Type is subject_dn, san_dns, san_uri, san_ip or san_email.
+	Type  string `json:"type,omitempty"`
+	Value string `json:"value,omitempty"`
+}
+
+// OIDCClientMetadata maps oidc_client_metadata.
+type OIDCClientMetadata struct {
+	InitiateLoginURI                 string `json:"initiate_login_uri,omitempty"`
+	ClientURI                        string `json:"client_uri,omitempty"`
+	BackchannelLogoutURI             string `json:"backchannel_logout_uri,omitempty"`
+	BackchannelLogoutSessionRequired *bool  `json:"backchannel_logout_session_required,omitempty"`
+}
+
+// OptClientSettings maps opt_client_settings. registration_client_uri / registration_access_token
+// (dynamic client registration) are managed by cidaas and not modelled, so they are preserved.
+type OptClientSettings struct {
+	SectorIdentifierURI          string `json:"sector_identifier_uri,omitempty"`
+	SubjectType                  string `json:"subject_type,omitempty"`
+	IDTokenSignedResponseAlg     string `json:"id_token_signed_response_alg,omitempty"`
+	IDTokenEncryptedResponseAlg  string `json:"id_token_encrypted_response_alg,omitempty"`
+	IDTokenEncryptedResponseEnc  string `json:"id_token_encrypted_response_enc,omitempty"`
+	UserinfoSignedResponseAlg    string `json:"userinfo_signed_response_alg,omitempty"`
+	UserinfoEncryptedResponseAlg string `json:"userinfo_Encrypted_Response_Alg,omitempty"`
+	UserinfoEncryptedResponseEnc string `json:"userinfo_Encrypted_Response_Enc,omitempty"`
+	RequestObjectSigningAlg      string `json:"request_object_signing_alg,omitempty"`
+	RequestObjectEncryptionAlg   string `json:"request_object_encryption_alg,omitempty"`
+	RequestObjectEncryptionEnc   string `json:"request_object_encryption_enc,omitempty"`
+	RequireAuthTime              *bool  `json:"require_auth_time,omitempty"`
+}
+
+// PARConfig maps par_config (pushed authorization requests).
+type PARConfig struct {
+	Enabled                            *bool  `json:"enabled,omitempty"`
+	RequirePushedAuthorizationRequests *bool  `json:"require_pushed_authorization_requests,omitempty"`
+	PARLifetimeInSeconds               *int64 `json:"par_lifetime_in_seconds,omitempty"`
+}
+
+// DPoPConfig maps dpop_config.
+type DPoPConfig struct {
+	DPoPBoundAccessTokens *bool `json:"dpop_bound_access_tokens,omitempty"`
+}
+
+// CibaConfig maps ciba_config (client initiated backchannel authentication).
+type CibaConfig struct {
+	BackchannelTokenDeliveryMode               string `json:"backchannel_token_delivery_mode,omitempty"`
+	BackchannelClientNotificationEndpoint      string `json:"backchannel_client_notification_endpoint,omitempty"`
+	BackchannelAuthenticationRequestSigningAlg string `json:"backchannel_authentication_request_signing_alg,omitempty"`
+	BackchannelUserCodeParameter               *bool  `json:"backchannel_user_code_parameter,omitempty"`
+}
+
+// DeepLinkConfig maps deep_link_config (mobile apps).
+type DeepLinkConfig struct {
+	TeamID      string `json:"teamId,omitempty"`
+	BundleID    string `json:"bundleId,omitempty"`
+	PackageName string `json:"packageName,omitempty"`
+	KeyHash     string `json:"keyHash,omitempty"`
+}
+
+// NativeToWebSSOSettings maps native_to_web_sso_settings.
+type NativeToWebSSOSettings struct {
+	AllowedNativeClients []string `json:"allowed_native_clients,omitempty"`
 }
 
 // IdentityProvidersConfig maps identity_providers (appv3 identity.IdentityProvidersConfig).

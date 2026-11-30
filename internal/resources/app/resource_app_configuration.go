@@ -69,7 +69,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 		MarkdownDescription: "Manages appv3 application configuration on cidaas v4 (Trustdesk) via `app-srv/apps`. " +
 			"Extdep content (user setup, hosted pages, verification) is referenced by ID only.\n\n" +
 			"Requires OAuth scopes `cidaas:apps_read`, `cidaas:apps_write`, `cidaas:apps_delete`.\n\n" +
-			"Only the attributes set in the configuration are changed on update. An attribute or nested sub-attribute that is omitted keeps its current value on the app (e.g. set in the Admin UI): `grant_types`, `response_types`, `redirect_uris`, `scopes.default_scopes`, `token_lifetimes`, `authentication_setup`, `hosted_pages_layout_id`, `user_setup_id`, `client_auth_config`, `enabled`, `identity_providers` (incl. `webfinger`), `additional_access_token_payload`, `client_display_name` and `application_meta_data`. Removing an attribute from the configuration therefore does not clear it; set `[]` (lists), `\"\"` (strings) or `{}` (maps) to clear it.\n\n" +
+			"Only the attributes set in the configuration are changed on update. An attribute or nested sub-attribute that is omitted keeps its current value on the app (e.g. set in the Admin UI): `grant_types`, `response_types`, `redirect_uris`, `scopes.default_scopes`, `token_lifetimes`, `authentication_setup`, `hosted_pages_layout_id`, `user_setup_id`, `client_auth_config`, `enabled`, `identity_providers` (incl. `webfinger`), `additional_access_token_payload`, `client_display_name`, `application_meta_data`, `application_type`, `jwe_enabled`, `authorization_details_types`, `oidc_client_metadata`, `opt_client_settings`, `par_config`, `dpop_config`, `ciba_config`, `deep_link_config`, `native_to_web_sso_settings` and `ownership_details.contacts`. Removing an attribute from the configuration therefore does not clear it; set `[]` (lists), `\"\"` (strings) or `{}` (maps) to clear it.\n\n" +
 			"Configurations that app-srv would reject are reported at plan time: on create, `redirect_uris.redirect_uris` (interactive types), `client_auth_config.token_endpoint_auth_method` (interactive types), `grant_types` / `response_types` (SINGLE_PAGE, NON_INTERACTIVE, DEVICE, SAML_SP) must be set; values are checked against the client_type rules (e.g. SINGLE_PAGE needs `authorization_code` and `code`).",
 		Attributes: map[string]schema.Attribute{
 			"client_id": schema.StringAttribute{
@@ -353,6 +353,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 							},
 						},
 					},
+					"allow_guest_login_groups": specSchemaAttribute(guestLoginGroupsField),
 				},
 			},
 			"hosted_pages_layout_id": schema.StringAttribute{
@@ -384,6 +385,14 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 							stringplanmodifier.UseStateForUnknown(),
 						},
 					},
+					"contacts": schema.ListAttribute{
+						Optional:      true,
+						Computed:      true,
+						ElementType:   types.StringType,
+						PlanModifiers: []planmodifier.List{useSettingsState{}},
+						MarkdownDescription: "Contact e-mail addresses of the app owner (`contacts` of the deprecated `cidaas_app`). " +
+							"When omitted, the current value on the app is kept on update; set `[]` to clear it.",
+					},
 				},
 			},
 			"client_auth_config": schema.SingleNestedAttribute{
@@ -401,7 +410,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 							"`client_secret_jwt`, or when omitted (app-srv v2.14.0+ stores `client_secret_basic`, `none` for some client types), cidaas " +
 							"generates a client secret on create, exposed as `client_secret` / `client_secrets`. Use `none` for public " +
 							"clients (no secret; required for `SAML_SP`). `private_key_jwt` and `self_signed_tls_client_auth` need " +
-							"`jwks_uri` / `jwks`, and `tls_client_auth` needs `mtls`. Configure those in the Admin UI; they are preserved on update. " +
+							"`jwks_uri` or `jwks`, and `tls_client_auth` needs `mtls.identifier`. " +
 							"Switching a confidential app to `none` is rejected by app-srv while the app still has client secrets " +
 							"(\"remove client_secrets\"): delete them in the Admin UI or via the app-srv secrets API first. " +
 							"When omitted, the value on the app is kept (app-srv v2.14.0+ sets a default on create).",
@@ -410,6 +419,10 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 								"private_key_jwt", "tls_client_auth", "self_signed_tls_client_auth"),
 						},
 					},
+					"token_endpoint_auth_signing_alg": specSchemaAttribute(clientAuthKeySpec[0]),
+					"jwks_uri":                        specSchemaAttribute(clientAuthKeySpec[1]),
+					"jwks":                            specSchemaAttribute(clientAuthKeySpec[2]),
+					"mtls":                            specSchemaAttribute(clientAuthKeySpec[3]),
 				},
 			},
 			"identity_providers": schema.SingleNestedAttribute{
@@ -484,6 +497,46 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 					mapplanmodifier.UseStateForUnknown(),
 				},
 			},
+			"application_type": schema.StringAttribute{
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers:       []planmodifier.String{useSettingsState{}},
+				Validators:          []validator.String{stringvalidator.OneOf("WEB", "NATIVE")},
+				MarkdownDescription: "OIDC application type: `WEB` or `NATIVE`. When omitted, the current value on the app is kept.",
+			},
+			"jwe_enabled": schema.BoolAttribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Bool{useSettingsState{}},
+				MarkdownDescription: "Encrypt ID tokens / responses for this app (JWE). Needs the app's public keys: " +
+					"`client_auth_config.jwks_uri` or `client_auth_config.jwks`. Not allowed for `SAML_SP`. " +
+					"When omitted, the current value on the app is kept.",
+			},
+			"authorization_details_types": schema.SetAttribute{
+				Optional:      true,
+				Computed:      true,
+				ElementType:   types.StringType,
+				PlanModifiers: []planmodifier.Set{useSettingsState{}},
+				MarkdownDescription: "Rich authorization request (RFC 9396) `authorization_details` types the app may request. " +
+					"They must be registered for the tenant. Not allowed for `NON_INTERACTIVE` and `SAML_SP`. " +
+					"When omitted, the current value on the app is kept; set `[]` to clear it.",
+			},
+			"oidc_client_metadata": specObjectAttribute("OIDC client metadata: initiate login URI, client URI and back-channel logout. "+
+				"When omitted, the current value on the app is kept.", oidcClientMetadataSpec),
+			"opt_client_settings": specObjectAttribute("OIDC client registration settings: subject type and the signing / encryption "+
+				"algorithms of ID tokens, UserInfo responses and request objects. When omitted, the current value on the app is kept. "+
+				"Dynamic client registration values (`registration_client_uri`, `registration_access_token`) are managed by cidaas and never changed.",
+				optClientSettingsSpec),
+			"par_config": specObjectAttribute("Pushed authorization requests (PAR, RFC 9126). When omitted, the current value on the app is kept.",
+				parConfigSpec),
+			"dpop_config": specObjectAttribute("DPoP (RFC 9449). Not allowed for `DEVICE` apps. When omitted, the current value on the app is kept.",
+				dpopConfigSpec),
+			"ciba_config": specObjectAttribute("Client initiated backchannel authentication (CIBA). Only for confidential clients, "+
+				"not for `SAML_SP`. When omitted, the current value on the app is kept.", cibaConfigSpec),
+			"deep_link_config": specObjectAttribute("Deep link settings of mobile apps (iOS team / bundle ID, Android package / key hash). "+
+				"When omitted, the current value on the app is kept.", deepLinkConfigSpec),
+			"native_to_web_sso_settings": specObjectAttribute("Native-to-web SSO: native apps that may open an SSO session in this web app. "+
+				"When omitted, the current value on the app is kept.", nativeToWebSSOSpec),
 			"signing_key_config": schema.SingleNestedAttribute{
 				Computed: true,
 				PlanModifiers: []planmodifier.Object{
@@ -585,6 +638,8 @@ func (r *appConfigurationResource) Create(ctx context.Context, req resource.Crea
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	keepEquivalent(&plan, &state)
+	resp.Diagnostics.Append(markSettingsRead(ctx, resp.Private)...)
 	keepEmptyIdentityProviders(plan.IdentityProviders, &state)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -614,6 +669,8 @@ func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	keepEquivalent(&state, &next)
+	resp.Diagnostics.Append(markSettingsRead(ctx, resp.Private)...)
 	keepEmptyIdentityProviders(state.IdentityProviders, &next)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &next)...)
 }
@@ -648,6 +705,8 @@ func (r *appConfigurationResource) Update(ctx context.Context, req resource.Upda
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	keepEquivalent(&plan, &state)
+	resp.Diagnostics.Append(markSettingsRead(ctx, resp.Private)...)
 	keepEmptyIdentityProviders(plan.IdentityProviders, &state)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
