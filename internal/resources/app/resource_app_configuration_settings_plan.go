@@ -123,14 +123,21 @@ func planHasUnknown(plan *appConfigurationConfig) bool {
 // fillUnknownFromApp replaces values that are still unknown in the plan with the values on the app,
 // so the update leaves them unchanged and the result matches the plan.
 func fillUnknownFromApp(plan *appConfigurationConfig, app appConfigurationConfig) {
+	// Look up the app's values by tfsdk name.
+	appValues := map[string]attr.Value{}
 	av := reflect.ValueOf(app)
+	for i := 0; i < av.NumField(); i++ {
+		name := av.Type().Field(i).Tag.Get("tfsdk")
+		if name == "" {
+			continue // unexported helper fields
+		}
+		if a, ok := av.Field(i).Interface().(attr.Value); ok {
+			appValues[name] = a
+		}
+	}
 	forEachPlanAttr(plan, func(name string, v attr.Value) attr.Value {
-		for i := 0; i < av.NumField(); i++ {
-			if av.Type().Field(i).Tag.Get("tfsdk") == name {
-				if a, ok := av.Field(i).Interface().(attr.Value); ok {
-					return fillValue(v, a)
-				}
-			}
+		if a, ok := appValues[name]; ok {
+			return fillValue(v, a)
 		}
 		return v
 	})

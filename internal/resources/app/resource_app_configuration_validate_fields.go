@@ -142,7 +142,7 @@ func validateClientKeys(r *settingsReader) clientKeys {
 	}
 	if method.known && keysKnown && !hasURI && !hasJWKS &&
 		(method.s == "private_key_jwt" || method.s == "self_signed_tls_client_auth") {
-		addRuleError(diags, cacPath.AtName("jwks_uri"), method.s+" requires the client's public keys",
+		addRuleError(diags, cacPath, method.s+" requires the client's public keys",
 			fmt.Sprintf("`token_endpoint_auth_method = %q` needs `client_auth_config.jwks_uri` or `client_auth_config.jwks`.", method.s))
 	}
 	if method.known && method.s == "tls_client_auth" {

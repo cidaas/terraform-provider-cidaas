@@ -54,39 +54,39 @@ func consentVersionValidateConfig(t *testing.T, consentType tftypes.Value, local
 func TestConsentVersionValidateConfig(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name        string
-		consentType tftypes.Value
-		locales     []map[string]tftypes.Value
-		scopes      bool
-		wantErr     string // "" = no error
+		name           string
+		consentType    tftypes.Value
+		locales        []map[string]tftypes.Value
+		scopes         bool
+		requiredFields bool
+		wantErr        string // "" = no error
 	}{
-		{"unknown url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text"), "url": unknownString}}, false, ""},
-		{"known url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text"), "url": str("https://example.com")}}, false, ""},
-		{"null url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text")}}, false, "consent_locales.url' is required"},
-		{"empty url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text"), "url": str("")}}, false, "consent_locales.url' is required"},
-		{"unknown content (SCOPES)", str(SCOPES), []map[string]tftypes.Value{{"locale": str("de"), "content": unknownString}}, true, ""},
-		{"null content (SCOPES)", str(SCOPES), []map[string]tftypes.Value{{"locale": str("de")}}, true, "consent_locales.content' is required"},
-		{"empty content (SCOPES)", str(SCOPES), []map[string]tftypes.Value{{"locale": str("de"), "content": str("")}}, true, "consent_locales.content' is required"},
-		{"unknown consent_type", unknownString, []map[string]tftypes.Value{{"locale": str("de")}}, false, ""},
+		{"unknown url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text"), "url": unknownString}}, false, false, ""},
+		{"known url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text"), "url": str("https://example.com")}}, false, false, ""},
+		{"null url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text")}}, false, false, "consent_locales.url' is required"},
+		{"empty url", str(URL), []map[string]tftypes.Value{{"locale": str("de"), "content": str("text"), "url": str("")}}, false, false, "consent_locales.url' is required"},
+		{"unknown content (SCOPES)", str(SCOPES), []map[string]tftypes.Value{{"locale": str("de"), "content": unknownString}}, true, true, ""},
+		{"null content (SCOPES)", str(SCOPES), []map[string]tftypes.Value{{"locale": str("de")}}, true, true, "consent_locales.content' is required"},
+		{"empty content (SCOPES)", str(SCOPES), []map[string]tftypes.Value{{"locale": str("de"), "content": str("")}}, true, true, "consent_locales.content' is required"},
+		{"unknown consent_type", unknownString, []map[string]tftypes.Value{{"locale": str("de")}}, false, false, ""},
 		{"two unknown locales", str(URL), []map[string]tftypes.Value{
 			{"locale": unknownString, "content": str("a"), "url": str("https://a.example.com")},
 			{"locale": unknownString, "content": str("b"), "url": str("https://b.example.com")},
-		}, false, ""},
+		}, false, false, ""},
 		{"duplicate known locale", str(URL), []map[string]tftypes.Value{
 			{"locale": str("de"), "content": str("a"), "url": str("https://a.example.com")},
 			{"locale": str("de"), "content": str("b"), "url": str("https://b.example.com")},
-		}, false, "Duplicate locale"},
+		}, false, false, "Duplicate locale"},
 		{"duplicate locale, other casing (#2653)", str(URL), []map[string]tftypes.Value{
 			{"locale": str("de-DE"), "content": str("a"), "url": str("https://a.example.com")},
 			{"locale": str("de-de"), "content": str("b"), "url": str("https://b.example.com")},
-		}, false, "Duplicate locale"},
+		}, false, false, "Duplicate locale"},
 	}
 	r := &ConsentVersionResource{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			required := tc.scopes
-			req := resource.ValidateConfigRequest{Config: consentVersionValidateConfig(t, tc.consentType, tc.locales, tc.scopes, required)}
+			req := resource.ValidateConfigRequest{Config: consentVersionValidateConfig(t, tc.consentType, tc.locales, tc.scopes, tc.requiredFields)}
 			resp := &resource.ValidateConfigResponse{}
 			r.ValidateConfig(context.Background(), req, resp)
 			var msgs []string
