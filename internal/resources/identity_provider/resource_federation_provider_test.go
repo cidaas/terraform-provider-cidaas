@@ -169,7 +169,7 @@ resource "cidaas_federation_provider" "%s" {
 				ResourceName:            name,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"oauth2.wellknown_endpoint"},
+				ImportStateVerifyIgnore: []string{"oauth2.wellknown_endpoint", "oauth2.client_secret"}, // client_secret is masked by the API
 			},
 		},
 	})

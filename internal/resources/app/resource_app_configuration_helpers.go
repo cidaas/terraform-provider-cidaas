@@ -82,6 +82,7 @@ func ownershipDetailsAttrTypes() map[string]attr.Type {
 		"company_name":    types.StringType,
 		"company_address": types.StringType,
 		"company_website": types.StringType,
+		"description":     types.StringType,
 	}
 }
 
@@ -158,5 +159,15 @@ func pkceAttrTypes() map[string]attr.Type {
 	return map[string]attr.Type{
 		"require_pkce":          types.BoolType,
 		"code_challenge_method": types.ListType{ElemType: types.StringType},
+	}
+}
+
+// clientSecretAttrTypes is the Framework attr type map for one client_secrets entry.
+func clientSecretAttrTypes() map[string]attr.Type {
+	return map[string]attr.Type{
+		"secret_id":                types.StringType,
+		"client_secret":            types.StringType,
+		"client_secret_issued_at":  types.StringType,
+		"client_secret_expires_at": types.StringType,
 	}
 }
