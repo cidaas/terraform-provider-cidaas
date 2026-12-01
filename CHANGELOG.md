@@ -7,11 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **`cidaas_consent_version`:** no more diff on `consent_locales` on every plan ([2653](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2653)). consent-srv stores locales in lower case (`de-DE` becomes `de-de`, also for versions created by Terraform), while the validator only accepts `de-DE`. The provider now reads locales back in the validator's spelling, and an import identifier with either casing (`consent_id:version_id:de-de`) matches the configuration. The docs now say which `content` values cidaas v4 accepts for `consent_type = "URL"` (an http(s) URL or a single `<a href="{{url}}">…</a>` link, as stored by the Admin UI).
-- **`cidaas_consent_version`: "Missing required attribute" when `consent_locales.url` isn't known yet** ([2676](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2676)). `terraform validate` / `plan` failed for a `url` (or, for `SCOPES`, a `content`) built from an input variable or another resource, because the check read the not-yet-known value as an empty string. Unknown values are now skipped; only a missing or empty value is reported. Two locales that aren't known yet are no longer reported as duplicates. Duplicate locales are now detected regardless of casing (`de-DE` / `de-de`), as consent-srv stores them as one entry.
-
 ## [4.1.3]
 
 ### Added
@@ -33,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`cidaas_consent_version`:** no more diff on `consent_locales` on every plan ([2653](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2653)). consent-srv stores locales in lower case (`de-DE` becomes `de-de`, also for versions created by Terraform), while the validator only accepts `de-DE`. The provider now reads locales back in the validator's spelling, and an import identifier with either casing (`consent_id:version_id:de-de`) matches the configuration. The docs now say which `content` values cidaas v4 accepts for `consent_type = "URL"` (an http(s) URL or a single `<a href="{{url}}">…</a>` link, as stored by the Admin UI).
+- **`cidaas_consent_version`: "Missing required attribute" when `consent_locales.url` isn't known yet** ([2676](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2676)). `terraform validate` / `plan` failed for a `url` (or, for `SCOPES`, a `content`) built from an input variable or another resource, because the check read the not-yet-known value as an empty string. Unknown values are now skipped; only a missing or empty value is reported. Two locales that aren't known yet are no longer reported as duplicates. Duplicate locales are now detected regardless of casing (`de-DE` / `de-de`), as consent-srv stores them as one entry.
 - **`cidaas_app_configuration`:** `enabled`, `client_auth_config` and `identity_providers.webfinger` set in the Admin UI are kept when the configuration does not set them. Before, an apply re-enabled a disabled app (schema default `true`), dropped the token endpoint auth method (app-srv then rejected the update of PKCE apps) and removed `webfinger` when only `providers` was configured. `enabled` still defaults to `true` on create; `webfinger = ""` clears it.
 - **`cidaas_app_configuration` example:** the SINGLE_PAGE example had no `redirect_uris`, which app-srv requires.
 - **`cidaas_app_configuration`:** `terraform apply` no longer resets app settings made outside Terraform (Admin UI / API). `PUT /app-srv/apps/{client_id}` is a full replace (writable fields missing from the body are reset), and the provider sent only the attributes it models, so every update wiped `application_meta_data`, `client_display_name`, identity providers (`social_providers` / `custom_providers` in the old model) with `webfinger`, netID settings and any other appv3 field the provider does not model (e.g. `oidc_client_metadata`, `par_config`, `dpop_config`, `ciba_config`). Update now reads the app first and merges the planned attributes into it, so unmanaged fields are sent back unchanged.
