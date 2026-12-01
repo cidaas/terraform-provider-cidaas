@@ -138,3 +138,71 @@ func TestAppConfigurationGetNotFound(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+// Merged from #5673 onto the #2610 merge (mergeAppConfiguration): managed fields absent from the
+// model are removed, unmanaged top-level and nested fields survive, and secrets are never sent.
+func TestMergeAppConfigurationFrom5673Cases(t *testing.T) {
+	t.Parallel()
+	current := map[string]any{
+		"client_name":    "old",
+		"oauth_standard": "OAuth2.0",
+		"jwe_enabled":    true,
+		"par_config":     map[string]any{"require_par": true},
+		"redirect_uris":  map[string]any{"redirect_uris": []any{"https://old"}},
+		"client_secrets": []any{map[string]any{"client_secret": "s"}},
+		"client_auth_config": map[string]any{
+			"token_endpoint_auth_method": "client_secret_basic",
+			"jwks_uri":                   "https://example.com/jwks",
+		},
+		"owner_ship_details": map[string]any{"company_name": "Old", "groupIds": []any{"dev-group"}},
+	}
+	body, err := mergeAppConfiguration(current, AppConfigurationModel{
+		ClientName:       "new",
+		OAuthStandard:    "OAuth2.0",
+		OwnershipDetails: &OwnershipDetailsConfig{CompanyName: "New"},
+		// jwks_uri is modeled since #2610: Terraform sends the value from state when it is not configured.
+		ClientAuthConfig: &AuthConfig{TokenEndpointAuthMethod: "client_secret_post", JwksURI: "https://example.com/jwks"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["client_name"] != "new" || body["oauth_standard"] != "OAuth2.0" {
+		t.Fatalf("managed values = %v / %v", body["client_name"], body["oauth_standard"])
+	}
+	for _, k := range []string{"redirect_uris", "client_secrets"} {
+		if _, ok := body[k]; ok {
+			t.Fatalf("%s must not be sent (absent from the model / server-owned)", k)
+		}
+	}
+	if body["jwe_enabled"] != true || body["par_config"] == nil {
+		t.Fatalf("unmanaged keys not preserved: %v", body)
+	}
+	cac := body["client_auth_config"].(map[string]any)
+	if cac["token_endpoint_auth_method"] != "client_secret_post" || cac["jwks_uri"] != "https://example.com/jwks" {
+		t.Fatalf("client_auth_config = %v", cac)
+	}
+	osd := body["owner_ship_details"].(map[string]any)
+	if osd["company_name"] != "New" || osd["groupIds"] == nil {
+		t.Fatalf("owner_ship_details = %v (groupIds must be kept)", osd)
+	}
+}
+
+func TestClientSecretsDecodeAndCurrentSecret(t *testing.T) {
+	t.Parallel()
+	var m AppConfigurationModel
+	raw := `{"client_secrets":[
+		{"secret_id":"a","client_secret":"old","client_secret_issued_at":1700000000000,"client_secret_expires_at":"2026-12-01T00:00:00Z"},
+		{"secret_id":"b","client_secret":"new","client_secret_issued_at":"2026-11-01T00:00:00Z","client_secret_expires_at":null}]}`
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.CurrentSecret() != "new" {
+		t.Fatalf("CurrentSecret = %q", m.CurrentSecret())
+	}
+	if m.ClientSecrets[0].ClientSecretIssuedAt != "1700000000000" || m.ClientSecrets[1].ClientSecretExpiresAt != "" {
+		t.Fatalf("timestamps = %+v", m.ClientSecrets)
+	}
+	if (AppConfigurationModel{}).CurrentSecret() != "" {
+		t.Fatal("CurrentSecret on empty model must be empty")
+	}
+}

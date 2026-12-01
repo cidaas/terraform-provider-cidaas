@@ -16,7 +16,11 @@ import (
 type appConfigurationConfig struct {
 	ClientID            types.String `tfsdk:"client_id"`
 	ClientName          types.String `tfsdk:"client_name"`
+	ClientDisplayName   types.String `tfsdk:"client_display_name"`
 	ClientType          types.String `tfsdk:"client_type"`
+	OAuthStandard       types.String `tfsdk:"oauth_standard"`
+	ClientSecret        types.String `tfsdk:"client_secret"`
+	ClientSecrets       types.List   `tfsdk:"client_secrets"`
 	Enabled             types.Bool   `tfsdk:"enabled"`
 	PKCE                types.Object `tfsdk:"pkce"`
 	GrantTypes          types.List   `tfsdk:"grant_types"`
@@ -33,7 +37,19 @@ type appConfigurationConfig struct {
 	IdentityProviders   types.Object `tfsdk:"identity_providers"`
 	// AdditionalAccessTokenPayload is a Set because claim order is irrelevant (matches cidaas_app).
 	AdditionalAccessTokenPayload types.Set    `tfsdk:"additional_access_token_payload"`
+	ApplicationMetaData          types.Map    `tfsdk:"application_meta_data"`
 	Owner                        types.String `tfsdk:"owner"`
+	// Settings previously only kept on update (#2610); see resource_app_configuration_fields.go.
+	ApplicationType           types.String `tfsdk:"application_type"`
+	JweEnabled                types.Bool   `tfsdk:"jwe_enabled"`
+	AuthorizationDetailsTypes types.Set    `tfsdk:"authorization_details_types"`
+	OIDCClientMetadata        types.Object `tfsdk:"oidc_client_metadata"`
+	OptClientSettings         types.Object `tfsdk:"opt_client_settings"`
+	PARConfig                 types.Object `tfsdk:"par_config"`
+	DPoPConfig                types.Object `tfsdk:"dpop_config"`
+	CibaConfig                types.Object `tfsdk:"ciba_config"`
+	DeepLinkConfig            types.Object `tfsdk:"deep_link_config"`
+	NativeToWebSSOSettings    types.Object `tfsdk:"native_to_web_sso_settings"`
 
 	pkce                *pkceConfig
 	redirectURIs        *redirectURIsConfig
@@ -68,7 +84,11 @@ type pkceConfig struct {
 
 // clientAuthConfigBlock is the Terraform nested block for client_auth_config.
 type clientAuthConfigBlock struct {
-	TokenEndpointAuthMethod types.String `tfsdk:"token_endpoint_auth_method"`
+	TokenEndpointAuthMethod     types.String `tfsdk:"token_endpoint_auth_method"`
+	TokenEndpointAuthSigningAlg types.String `tfsdk:"token_endpoint_auth_signing_alg"`
+	JwksURI                     types.String `tfsdk:"jwks_uri"`
+	Jwks                        types.String `tfsdk:"jwks"`
+	MTLS                        types.Object `tfsdk:"mtls"`
 }
 
 // redirectURIsConfig is the Terraform nested block for redirect_uris.
@@ -111,6 +131,7 @@ type authenticationSetupConfig struct {
 	AllowUserLevelMultiProvider  types.Bool   `tfsdk:"allow_user_level_multi_provider"`
 	SocialBusinessIDs            types.Bool   `tfsdk:"social_business_ids"`
 	LoginSpi                     types.Object `tfsdk:"login_spi"`
+	AllowGuestLoginGroups        types.List   `tfsdk:"allow_guest_login_groups"`
 
 	loginSpi *loginSpiConfig
 }
@@ -126,6 +147,8 @@ type ownershipDetailsConfig struct {
 	CompanyName    types.String `tfsdk:"company_name"`
 	CompanyAddress types.String `tfsdk:"company_address"`
 	CompanyWebsite types.String `tfsdk:"company_website"`
+	Description    types.String `tfsdk:"description"`
+	Contacts       types.List   `tfsdk:"contacts"`
 }
 
 // extract decodes nested Terraform object attributes into typed helper structs on c.
@@ -180,6 +203,10 @@ func (c *appConfigurationConfig) toModel(ctx context.Context) (client.AppConfigu
 		ClientID:   c.ClientID.ValueString(),
 		ClientName: c.ClientName.ValueString(),
 		ClientType: c.ClientType.ValueString(),
+		// Optional+Computed with UseStateForUnknown: when unconfigured, the plan carries the prior
+		// state, so a value set in the Admin UI is resent instead of being reset by the full-replace PUT.
+		ClientDisplayName: c.ClientDisplayName.ValueString(),
+		OAuthStandard:     c.OAuthStandard.ValueString(),
 		// ponytail: always owner=client — app-srv checkAppAccess and Trust Desk search require it; omitting yields 403 APP10023 and hides the app from UI.
 		Owner:               client.OwnerClient,
 		Enabled:             boolPtr(c.Enabled),
@@ -199,6 +226,18 @@ func (c *appConfigurationConfig) toModel(ctx context.Context) (client.AppConfigu
 	// PUT is a full replace: an omitted value is reset by app-srv. When unconfigured, the plan
 	// carries the prior state (UseStateForUnknown), so a value set outside Terraform is resent.
 	model.AdditionalAccessTokenPayload = util.SetToStrings(c.AdditionalAccessTokenPayload)
+	// Same keep-when-omitted handling (Optional+Computed with UseStateForUnknown).
+	model.ClientDisplayName = c.ClientDisplayName.ValueString()
+	if !c.ApplicationMetaData.IsNull() && !c.ApplicationMetaData.IsUnknown() {
+		meta := map[string]string{}
+		diags.Append(c.ApplicationMetaData.ElementsAs(ctx, &meta, false)...)
+		if len(meta) > 0 {
+			model.ApplicationMetadata = make(map[string]any, len(meta))
+			for k, v := range meta {
+				model.ApplicationMetadata[k] = v
+			}
+		}
+	}
 
 	if c.redirectURIs != nil {
 		model.RedirectURIs = redirectURIsToClient(c.redirectURIs)
@@ -217,13 +256,21 @@ func (c *appConfigurationConfig) toModel(ctx context.Context) (client.AppConfigu
 			CompanyName:    c.ownershipDetails.CompanyName.ValueString(),
 			CompanyAddress: c.ownershipDetails.CompanyAddress.ValueString(),
 			CompanyWebsite: c.ownershipDetails.CompanyWebsite.ValueString(),
+			Description:    c.ownershipDetails.Description.ValueString(),
+			Contacts:       util.ListToStrings(c.ownershipDetails.Contacts),
 		}
 	}
-	if c.clientAuthConfig != nil && !c.clientAuthConfig.TokenEndpointAuthMethod.IsNull() && !c.clientAuthConfig.TokenEndpointAuthMethod.IsUnknown() {
-		model.ClientAuthConfig = &client.AuthConfig{
-			TokenEndpointAuthMethod: c.clientAuthConfig.TokenEndpointAuthMethod.ValueString(),
+	if c.clientAuthConfig != nil {
+		auth := &client.AuthConfig{}
+		ok, d := specObjectToClient(c.ClientAuthConfig, clientAuthConfigSpec(), auth)
+		diags.Append(d...)
+		if ok && (auth.TokenEndpointAuthMethod != "" || auth.TokenEndpointAuthSigningAlg != "" || auth.JwksURI != "" ||
+			len(auth.Jwks) > 0 || auth.MTLS != nil) {
+			model.ClientAuthConfig = auth
 		}
 	}
+	diags.Append(c.extraSettingsToModel(&model)...)
+	model.KeepStored = c.keepStoredPaths()
 	if c.identityProviders != nil {
 		model.IdentityProviders = identityProvidersToClient(c.identityProviders)
 	}
@@ -291,6 +338,7 @@ func authenticationSetupToClient(cfg *authenticationSetupConfig) *client.Authent
 		AllowUserLevelMultiProvider:  boolPtr(cfg.AllowUserLevelMultiProvider),
 		SocialBusinessIDs:            boolPtr(cfg.SocialBusinessIDs),
 	}
+	out.AllowGuestLoginGroups = guestLoginGroupsToClient(cfg.AllowGuestLoginGroups)
 	if cfg.loginSpi != nil {
 		out.LoginSpi = &client.LoginSPIConfig{
 			EnableLoginSpi: boolPtr(cfg.loginSpi.EnableLoginSpi),
@@ -306,18 +354,27 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 	var diags diag.Diagnostics
 
 	cfg := appConfigurationConfig{
-		ClientID:            types.StringValue(model.ClientID),
-		ClientName:          types.StringValue(model.ClientName),
-		ClientType:          types.StringValue(model.ClientType),
-		Owner:               stringOrNull(model.Owner),
-		Enabled:             boolValueOrNull(model.Enabled),
-		GrantTypes:          stringList(model.GrantTypes),
-		ResponseTypes:       stringList(model.ResponseTypes),
-		HostedPagesLayoutID: stringOrNull(model.HostedPagesLayoutID),
-		UserSetupID:         stringOrNull(model.UserSetupID),
+		ClientID:      types.StringValue(model.ClientID),
+		ClientName:    types.StringValue(model.ClientName),
+		ClientType:    types.StringValue(model.ClientType),
+		Owner:         stringOrNull(model.Owner),
+		Enabled:       boolValueOrNull(model.Enabled),
+		GrantTypes:    stringList(model.GrantTypes),
+		ResponseTypes: stringList(model.ResponseTypes),
+		// Always known (empty when unset) so an explicit "" in config stays consistent after apply.
+		HostedPagesLayoutID: types.StringValue(model.HostedPagesLayoutID),
+		UserSetupID:         types.StringValue(model.UserSetupID),
+		ClientSecret:        stringOrNull(model.CurrentSecret()),
 		// Always known (empty when unset) so an explicit `[]` in config stays consistent after apply.
 		AdditionalAccessTokenPayload: util.SetValueOrEmpty(model.AdditionalAccessTokenPayload),
+		// Always known so an explicit "" / {} in config stays consistent after apply.
+		ClientDisplayName:   types.StringValue(model.ClientDisplayName),
+		ApplicationMetaData: stringEntriesMap(model.ApplicationMetadata),
+		OAuthStandard:       stringOrNull(model.OAuthStandard),
 	}
+	secrets, d := clientSecretsList(model.ClientSecrets)
+	diags.Append(d...)
+	cfg.ClientSecrets = secrets
 	// Build pkce state from the API response (no plan-keep workaround).
 	if model.PKCE != nil {
 		obj, d := types.ObjectValue(pkceAttrTypes(), map[string]attr.Value{
@@ -365,8 +422,8 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 	} else {
 		cfg.TokenLifetimes = types.ObjectNull(tokenLifetimesAttrTypes())
 	}
-	if model.AuthenticationSetup != nil {
-		a := model.AuthenticationSetup
+	// Only fields Terraform doesn't manage (e.g. allow_guest_login_groups) ⇒ null, so they don't create drift.
+	if a := model.AuthenticationSetup; a != nil && !authenticationSetupEmpty(a) {
 		vals := map[string]attr.Value{
 			"verification_options_id":          stringOrNull(a.VerificationOptionsID),
 			"group_selection_id":               stringOrNull(a.GroupSelectionID),
@@ -384,6 +441,9 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 			"social_business_ids":              boolValueOrNull(a.SocialBusinessIDs),
 			"login_spi":                        types.ObjectNull(loginSpiAttrTypes()),
 		}
+		groups, d := guestLoginGroupsValue(a.AllowGuestLoginGroups)
+		diags.Append(d...)
+		vals["allow_guest_login_groups"] = groups
 		if a.LoginSpi != nil {
 			spi, d := types.ObjectValue(loginSpiAttrTypes(), map[string]attr.Value{
 				"enable_login_spi": boolValueOrNull(a.LoginSpi.EnableLoginSpi),
@@ -405,19 +465,20 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 			"company_name":    types.StringValue(o.CompanyName),
 			"company_address": types.StringValue(o.CompanyAddress),
 			"company_website": types.StringValue(o.CompanyWebsite),
+			"description":     stringOrNull(o.Description),
+			"contacts":        stringListOrNull(o.Contacts),
 		})
 		diags.Append(d...)
 		cfg.OwnershipDetails = obj
 	}
-	if model.ClientAuthConfig != nil {
-		obj, d := types.ObjectValue(clientAuthConfigAttrTypes(), map[string]attr.Value{
-			"token_endpoint_auth_method": stringOrNull(model.ClientAuthConfig.TokenEndpointAuthMethod),
-		})
-		diags.Append(d...)
-		cfg.ClientAuthConfig = obj
-	} else {
-		cfg.ClientAuthConfig = types.ObjectNull(clientAuthConfigAttrTypes())
+	obj, d := specObjectFromClient(model.ClientAuthConfig, clientAuthConfigSpec())
+	diags.Append(d...)
+	if obj.IsNull() || specEmpty(obj.Attributes(), clientAuthConfigSpec()) {
+		// Only fields Terraform doesn't manage ⇒ null, so they don't create drift.
+		obj = types.ObjectNull(clientAuthConfigAttrTypes())
 	}
+	cfg.ClientAuthConfig = obj
+	diags.Append(cfg.flattenExtraSettings(model)...)
 	if model.SigningKeyConfig != nil {
 		obj, d := types.ObjectValue(signingKeyConfigAttrTypes(), map[string]attr.Value{
 			"active_kid": stringOrNull(model.SigningKeyConfig.ActiveKID),
@@ -449,7 +510,8 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 		diags.Append(d...)
 		obj, d := types.ObjectValue(identityProvidersAttrTypes(), map[string]attr.Value{
 			"providers": providers,
-			"webfinger": stringOrNull(ip.Webfinger),
+			// Always known so an explicit "" in config stays consistent after apply.
+			"webfinger": types.StringValue(ip.Webfinger),
 		})
 		diags.Append(d...)
 		cfg.IdentityProviders = obj
@@ -457,4 +519,33 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 		cfg.IdentityProviders = types.ObjectNull(identityProvidersAttrTypes())
 	}
 	return cfg, diags
+}
+
+// clientSecretsList maps app-srv client_secrets to the computed client_secrets list (always known).
+func clientSecretsList(secrets []client.SecretData) (types.List, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	elemType := types.ObjectType{AttrTypes: clientSecretAttrTypes()}
+	elems := make([]attr.Value, 0, len(secrets))
+	for _, s := range secrets {
+		obj, d := types.ObjectValue(clientSecretAttrTypes(), map[string]attr.Value{
+			"secret_id":                stringOrNull(s.SecretID),
+			"client_secret":            stringOrNull(s.ClientSecret),
+			"client_secret_issued_at":  stringOrNull(string(s.ClientSecretIssuedAt)),
+			"client_secret_expires_at": stringOrNull(string(s.ClientSecretExpiresAt)),
+		})
+		diags.Append(d...)
+		elems = append(elems, obj)
+	}
+	list, d := types.ListValue(elemType, elems)
+	diags.Append(d...)
+	return list, diags
+}
+
+// authenticationSetupEmpty reports whether none of the Terraform-managed authentication_setup fields are set.
+func authenticationSetupEmpty(a *client.AuthenticationSetupConfig) bool {
+	return a.VerificationOptionsID == "" && a.GroupSelectionID == "" && a.GroupVerificationRequestID == "" &&
+		a.TemplateGroupID == "" && a.AllowGuestLogin == nil && a.IsRememberMeSelected == nil && a.AdminClient == nil &&
+		a.IsLoginSuccessPageEnabled == nil && a.IsRegisterSuccessPageEnabled == nil && a.AutoLoginAfterRegister == nil &&
+		a.RegisterWithLoginInformation == nil && a.EnablePasswordLessAuth == nil && a.AllowUserLevelMultiProvider == nil &&
+		a.SocialBusinessIDs == nil && a.LoginSpi == nil && len(a.AllowGuestLoginGroups) == 0
 }

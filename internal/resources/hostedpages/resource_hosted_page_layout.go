@@ -7,12 +7,14 @@ import (
 
 	"github.com/Cidaas/terraform-provider-cidaas/internal/base"
 	"github.com/Cidaas/terraform-provider-cidaas/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 )
@@ -133,12 +135,12 @@ func (r *hostedPageLayoutResource) Schema(_ context.Context, _ resource.SchemaRe
 					"policy_uri":     schema.StringAttribute{Optional: true},
 					"tos_uri":        schema.StringAttribute{Optional: true},
 					"imprint_uri":    schema.StringAttribute{Optional: true},
-					"primary_color":  schema.StringAttribute{Optional: true},
-					"accent_color":   schema.StringAttribute{Optional: true},
+					"primary_color":  schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}, MarkdownDescription: "Primary colour. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift."},
+					"accent_color":   schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}, MarkdownDescription: "Accent colour. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift."},
 					"background_uri": schema.StringAttribute{Optional: true},
-					"content_align":  schema.StringAttribute{Optional: true},
-					"logo_align":     schema.StringAttribute{Optional: true},
-					"media_type":     schema.StringAttribute{Optional: true},
+					"content_align":  schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}, Validators: alignValidators, MarkdownDescription: "Content alignment: `LEFT`, `CENTER` or `RIGHT`. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift."},
+					"logo_align":     schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}, Validators: alignValidators, MarkdownDescription: "Logo alignment: `LEFT`, `CENTER` or `RIGHT`. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift."},
+					"media_type":     schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}, MarkdownDescription: "Background media type. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift."},
 					"video_url":      schema.StringAttribute{Optional: true},
 					"fav_icon":       schema.StringAttribute{Optional: true},
 				},
@@ -233,6 +235,10 @@ func (r *hostedPageLayoutResource) toAPI(ctx context.Context, m hostedPageLayout
 	return out, nil
 }
 
+// alignValidators: hostedpages-srv accepts LEFT, CENTER and RIGHT. Values read back are upper-cased,
+// because the legacy app-srv v1 save writes "Center", which the API rejects on the next PUT (#2654).
+var alignValidators = []validator.String{stringvalidator.OneOf("LEFT", "CENTER", "RIGHT")}
+
 func stringOrNull(s string) types.String {
 	if s == "" {
 		return types.StringNull()
@@ -251,8 +257,8 @@ func layoutFromAPI(l client.LayoutDetail) (types.Object, error) {
 		"primary_color":     stringOrNull(l.PrimaryColor),
 		"accent_color":      stringOrNull(l.AccentColor),
 		"background_uri":    stringOrNull(l.BackgroundURI),
-		"content_align":     stringOrNull(l.ContentAlign),
-		"logo_align":        stringOrNull(l.LogoAlign),
+		"content_align":     stringOrNull(strings.ToUpper(l.ContentAlign)),
+		"logo_align":        stringOrNull(strings.ToUpper(l.LogoAlign)),
 		"media_type":        stringOrNull(l.MediaType),
 		"video_url":         stringOrNull(l.VideoURL),
 		"fav_icon":          stringOrNull(l.FavIcon),

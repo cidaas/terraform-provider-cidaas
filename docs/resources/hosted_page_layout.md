@@ -20,7 +20,6 @@ Manages a hosted page layout via `/hostedpages-srv/hosted-page-layouts`. Links b
 resource "cidaas_hosted_page" "example" {
   hosted_page_group_name = "example-hpgroup"
   default_locale         = "en-US"
-
   hosted_pages = [
     {
       hosted_page_id = "login"
@@ -86,16 +85,16 @@ Required:
 
 Optional:
 
-- `accent_color` (String)
+- `accent_color` (String) Accent colour. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift.
 - `background_uri` (String)
-- `content_align` (String)
+- `content_align` (String) Content alignment: `LEFT`, `CENTER` or `RIGHT`. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift.
 - `fav_icon` (String)
 - `imprint_uri` (String)
-- `logo_align` (String)
+- `logo_align` (String) Logo alignment: `LEFT`, `CENTER` or `RIGHT`. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift.
 - `logo_uri` (String)
-- `media_type` (String)
+- `media_type` (String) Background media type. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift.
 - `policy_uri` (String)
-- `primary_color` (String)
+- `primary_color` (String) Primary colour. When omitted, the value on the layout (e.g. a default written by the Admin UI) is kept and not shown as drift.
 - `theme` (String)
 - `tos_uri` (String)
 - `video_url` (String)

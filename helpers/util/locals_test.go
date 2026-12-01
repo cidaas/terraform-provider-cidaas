@@ -22,3 +22,11 @@ func TestGetLanguageForLocale(t *testing.T) {
 		})
 	}
 }
+
+func TestCanonicalLocale(t *testing.T) {
+	for in, want := range map[string]string{"de-de": "de-DE", "DE-DE": "de-DE", "de-DE": "de-DE", "en": "en", "EN-us": "en-US", "xx-unknown": "xx-unknown"} {
+		if got := CanonicalLocale(in); got != want {
+			t.Errorf("CanonicalLocale(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
