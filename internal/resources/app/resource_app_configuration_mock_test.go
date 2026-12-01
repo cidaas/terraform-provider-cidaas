@@ -28,6 +28,9 @@ type mockAppConfigurationAPI struct {
 	// even when the request carries client_secrets (v2.14.0+ keeps them, auth#3809).
 	ignoreSuppliedSecret bool
 	deletes              int
+	// normalize, when set, rewrites a created / updated app the way app-srv stores it
+	// (e.g. omitempty fields drop false / 0 / "").
+	normalize func(app map[string]any)
 }
 
 // serverOwnedKeys survive a PUT regardless of the request body (read-only on app-srv).
@@ -252,6 +255,9 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		}
 		applyOAuthStandardDefault(body)
 		applyCreateDefaults(body)
+		if m.normalize != nil {
+			m.normalize(body)
+		}
 		m.apps[id] = body
 		respond(http.StatusOK, body)
 	case http.MethodGet:
@@ -293,6 +299,9 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
+		if m.normalize != nil {
+			m.normalize(body)
+		}
 		m.apps[clientID] = body
 		respond(http.StatusOK, body)
 	case http.MethodDelete:
@@ -301,6 +310,49 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		respond(http.StatusOK, true)
 	}
 }
+
+// requiredAttrsFor returns the attributes app-srv requires on create for clientType (#2610 plan-time
+// validation), so test configs pass it. Attributes the test sets itself in extra are left out.
+func requiredAttrsFor(clientType, extra string) string {
+	var attrs [][2]string
+	switch clientType {
+	case "NON_INTERACTIVE":
+		attrs = [][2]string{{"grant_types", `grant_types = ["client_credentials"]`}}
+	case "SAML_SP":
+		attrs = [][2]string{
+			{"grant_types", `grant_types = ["implicit"]`},
+			{"response_types", `response_types = ["token"]`},
+			{"client_auth_config", `client_auth_config = { token_endpoint_auth_method = "none" }`},
+		}
+	case "REGULAR_WEB":
+		attrs = [][2]string{
+			{"grant_types", `grant_types = ["authorization_code"]`},
+			{"response_types", `response_types = ["code"]`},
+			{"redirect_uris", `redirect_uris = { redirect_uris = ["https://example.com/cb"] }`},
+			{"client_auth_config", `client_auth_config = { token_endpoint_auth_method = "client_secret_post" }`},
+		}
+	default:
+		attrs = [][2]string{
+			{"grant_types", `grant_types = ["authorization_code"]`},
+			{"response_types", `response_types = ["code"]`},
+			{"redirect_uris", `redirect_uris = { redirect_uris = ["https://example.com/cb"] }`},
+			{"client_auth_config", `client_auth_config = { token_endpoint_auth_method = "none" }`},
+		}
+	}
+	var out []string
+	for _, a := range attrs {
+		if !regexp.MustCompile(`(?m)^\s*` + a[0] + `\s*=`).MatchString(extra) {
+			out = append(out, a[1])
+		}
+	}
+	return strings.Join(out, "\n  ")
+}
+
+// spaRequiredAttrs are the attributes app-srv requires for a new SINGLE_PAGE app.
+const spaRequiredAttrs = `grant_types        = ["authorization_code"]
+  response_types     = ["code"]
+  redirect_uris      = { redirect_uris = ["https://example.com/cb"] }
+  client_auth_config = { token_endpoint_auth_method = "none" }`
 
 func mockAppConfigurationConfig(baseURL, clientType, scopes, payload string) string {
 	return fmt.Sprintf(`
@@ -315,6 +367,7 @@ resource "cidaas_app_configuration" "test" {
   client_name = "payload-app"
   client_type = %q
   %s
+  %s
   ownership_details = {
     company_name    = "Co"
     company_address = "Addr"
@@ -324,7 +377,7 @@ resource "cidaas_app_configuration" "test" {
     allowed_scopes = %s
   }
 }
-`, baseURL, clientType, payload, scopes)
+`, baseURL, clientType, requiredAttrsFor(clientType, payload), payload, scopes)
 }
 
 func TestAppConfigurationMock_AdditionalAccessTokenPayload(t *testing.T) {
@@ -449,7 +502,7 @@ func TestAppConfigurationMock_PreservesUnmanagedFieldsAndExposesSecret(t *testin
 				Config: config(`["openid"]`, ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(name, "oauth_standard", "OAuth2.1"),
-					resource.TestCheckNoResourceAttr(name, "client_display_name"),
+					resource.TestCheckResourceAttr(name, "client_display_name", ""), // always known (#2610)
 					resource.TestCheckResourceAttr(name, "client_secret", "generated-secret-client-1"),
 					resource.TestCheckResourceAttr(name, "client_secrets.#", "1"),
 					resource.TestCheckResourceAttr(name, "client_secrets.0.secret_id", "secret-1"),
@@ -536,6 +589,7 @@ provider "cidaas" {
 resource "cidaas_app_configuration" "test" {
   client_name = "description-app"
   client_type = "REGULAR_WEB"
+  %s
   ownership_details = {
     company_name    = "Co"
     company_address = "Addr"
@@ -546,7 +600,7 @@ resource "cidaas_app_configuration" "test" {
     allowed_scopes = ["openid"]
   }
 }
-`, server.URL, description)
+`, server.URL, requiredAttrsFor("REGULAR_WEB", ""), description)
 	}
 	expectField := func(want any, path ...string) resource.TestCheckFunc {
 		return func(_ *terraform.State) error {
@@ -759,6 +813,62 @@ func TestAppConfigurationMock_OwnClientSecretOnAppWithoutSecret(t *testing.T) {
 				Check: func(_ *terraform.State) error {
 					if secrets, _ := m.field("client-1", "client_secrets").([]any); len(secrets) != 1 {
 						return fmt.Errorf("want one generated secret, got %v", secrets)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_RequiredAttributesCheckedAtPlan: attributes app-srv requires for the
+// client_type fail at plan on create (no API call), and invalid values fail at plan always.
+func TestAppConfigurationMock_RequiredAttributesCheckedAtPlan(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	bare := func(extra string) string {
+		return fmt.Sprintf(`
+provider "cidaas" {
+  base_url       = %q
+  client_id      = "mock"
+  client_secret  = "mock"
+  cidaas_version = "4.x"
+}
+
+resource "cidaas_app_configuration" "test" {
+  client_name = "required-app"
+  client_type = "SINGLE_PAGE"
+  ownership_details = {
+    company_name    = "Co"
+    company_address = "Addr"
+    company_website = "https://example.com"
+  }
+  scopes = { allowed_scopes = ["openid"] }
+  %s
+}
+`, server.URL, extra)
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      bare(""),
+				ExpectError: regexp.MustCompile(`(?s)redirect_uris\.redirect_uris.*client_auth_config.*grant_types.*response_types`),
+			},
+			{
+				Config:      bare(`grant_types = ["refresh_token"]`),
+				ExpectError: regexp.MustCompile(`SINGLE_PAGE requires authorization_code`),
+			},
+			{
+				Config: bare(spaRequiredAttrs),
+			},
+			{
+				// Update: omitted attributes keep the stored value, so they are not required here.
+				Config: bare(`client_auth_config = { token_endpoint_auth_method = "none" }`),
+				Check: func(_ *terraform.State) error {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					if gt := m.apps["client-1"]["grant_types"]; fmt.Sprint(gt) != "[authorization_code]" {
+						return fmt.Errorf("stored grant_types = %v, want [authorization_code]", gt)
 					}
 					return nil
 				},

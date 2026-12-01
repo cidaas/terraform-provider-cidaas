@@ -106,6 +106,83 @@ func TestAccAppConfiguration_AdditionalAccessTokenPayload(t *testing.T) {
 	})
 }
 
+// TestAccAppConfiguration_PreservesFieldsSetOutsideTerraform checks that values set outside
+// Terraform (Admin UI / API) survive an unrelated apply, although app-srv's PUT is a full replace.
+func TestAccAppConfiguration_PreservesFieldsSetOutsideTerraform(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-app-" + acctest.RandString(8)
+	resourceName := "cidaas_app_configuration.test"
+	var clientID string
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccAppConfigurationPayloadConfig(name, nil),
+				Check: func(s *terraform.State) error {
+					clientID = s.RootModule().Resources[resourceName].Primary.Attributes["client_id"]
+					return nil
+				},
+			},
+			{
+				// Simulate the Admin UI, then change an unrelated attribute in Terraform.
+				PreConfig: func() {
+					ctx := context.Background()
+					c, err := accClient(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					app, err := c.AppConfiguration.Get(ctx, clientID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					model := app.Data
+					model.ClientDisplayName = "Shown In Login"
+					model.ApplicationMetadata = map[string]any{"team": "payments"}
+					if _, err := c.AppConfiguration.Update(ctx, clientID, model); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config: testAccAppConfigurationPayloadConfig(name, []string{"email"}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "additional_access_token_payload.#", "1"),
+					resource.TestCheckResourceAttr(resourceName, "client_display_name", "Shown In Login"),
+					resource.TestCheckResourceAttr(resourceName, "application_meta_data.team", "payments"),
+					func(_ *terraform.State) error {
+						c, err := accClient(context.Background())
+						if err != nil {
+							return err
+						}
+						app, err := c.AppConfiguration.Get(context.Background(), clientID)
+						if err != nil {
+							return err
+						}
+						if app.Data.ClientDisplayName != "Shown In Login" || app.Data.ApplicationMetadata["team"] != "payments" {
+							return fmt.Errorf("fields set outside Terraform were reset: display_name=%q meta=%v",
+								app.Data.ClientDisplayName, app.Data.ApplicationMetadata)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:                         resourceName,
+				ImportState:                          true,
+				ImportStateVerify:                    true,
+				ImportStateIdFunc:                    func(*terraform.State) (string, error) { return clientID, nil },
+				ImportStateVerifyIdentifierAttribute: "client_id",
+			},
+		},
+	})
+}
+
 // testAccAppConfigurationPayloadConfig omits additional_access_token_payload when payload is nil.
 func testAccAppConfigurationPayloadConfig(name string, payload []string) string {
 	payloadHCL := ""
