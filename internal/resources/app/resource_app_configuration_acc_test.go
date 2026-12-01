@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/Cidaas/terraform-provider-cidaas/internal/acctest"
@@ -99,6 +101,83 @@ func TestAccAppConfiguration_AdditionalAccessTokenPayload(t *testing.T) {
 			{
 				Config: testAccAppConfigurationPayloadConfig(name, []string{}),
 				Check:  resource.TestCheckResourceAttr(resourceName, "additional_access_token_payload.#", "0"),
+			},
+		},
+	})
+}
+
+// TestAccAppConfiguration_PreservesFieldsSetOutsideTerraform checks that values set outside
+// Terraform (Admin UI / API) survive an unrelated apply, although app-srv's PUT is a full replace.
+func TestAccAppConfiguration_PreservesFieldsSetOutsideTerraform(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-app-" + acctest.RandString(8)
+	resourceName := "cidaas_app_configuration.test"
+	var clientID string
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccAppConfigurationPayloadConfig(name, nil),
+				Check: func(s *terraform.State) error {
+					clientID = s.RootModule().Resources[resourceName].Primary.Attributes["client_id"]
+					return nil
+				},
+			},
+			{
+				// Simulate the Admin UI, then change an unrelated attribute in Terraform.
+				PreConfig: func() {
+					ctx := context.Background()
+					c, err := accClient(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					app, err := c.AppConfiguration.Get(ctx, clientID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					model := app.Data
+					model.ClientDisplayName = "Shown In Login"
+					model.ApplicationMetadata = map[string]any{"team": "payments"}
+					if _, err := c.AppConfiguration.Update(ctx, clientID, model); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config: testAccAppConfigurationPayloadConfig(name, []string{"email"}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "additional_access_token_payload.#", "1"),
+					resource.TestCheckResourceAttr(resourceName, "client_display_name", "Shown In Login"),
+					resource.TestCheckResourceAttr(resourceName, "application_meta_data.team", "payments"),
+					func(_ *terraform.State) error {
+						c, err := accClient(context.Background())
+						if err != nil {
+							return err
+						}
+						app, err := c.AppConfiguration.Get(context.Background(), clientID)
+						if err != nil {
+							return err
+						}
+						if app.Data.ClientDisplayName != "Shown In Login" || app.Data.ApplicationMetadata["team"] != "payments" {
+							return fmt.Errorf("fields set outside Terraform were reset: display_name=%q meta=%v",
+								app.Data.ClientDisplayName, app.Data.ApplicationMetadata)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:                         resourceName,
+				ImportState:                          true,
+				ImportStateVerify:                    true,
+				ImportStateIdFunc:                    func(*terraform.State) (string, error) { return clientID, nil },
+				ImportStateVerifyIdentifierAttribute: "client_id",
 			},
 		},
 	})
@@ -220,5 +299,135 @@ func accClient(ctx context.Context) (*client.Client, error) {
 		ClientID:     os.Getenv("TERRAFORM_PROVIDER_CIDAAS_CLIENT_ID"),
 		ClientSecret: os.Getenv("TERRAFORM_PROVIDER_CIDAAS_CLIENT_SECRET"),
 		BaseURL:      acctest.BaseURL(),
+	})
+}
+
+// #5744: confidential web clients must be creatable with Terraform, and an existing public client
+// must be switchable to a secret-based auth method (app-srv doesn't generate a secret on PUT).
+func TestAccAppConfiguration_ConfidentialClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-app-secret-" + acctest.RandString(8)
+	resourceName := "cidaas_app_configuration.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccAppConfigurationWebConfig(name, "client_secret_post"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "client_auth_config.token_endpoint_auth_method", "client_secret_post"),
+					resource.TestCheckResourceAttrSet(resourceName, "client_secret"),
+					resource.TestCheckResourceAttr(resourceName, "client_secrets.#", "1"),
+				),
+			},
+			{
+				Config: testAccAppConfigurationWebConfig(name, "client_secret_basic"),
+				Check:  resource.TestCheckResourceAttr(resourceName, "client_secrets.#", "1"),
+			},
+		},
+	})
+
+	switchName := "tf-app-switch-" + acctest.RandString(8)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccAppConfigurationWebConfig(switchName, "none"),
+				Check:  resource.TestCheckNoResourceAttr(resourceName, "client_secret"),
+			},
+			{
+				Config: testAccAppConfigurationWebConfig(switchName, "client_secret_post"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "client_auth_config.token_endpoint_auth_method", "client_secret_post"),
+					resource.TestCheckResourceAttrSet(resourceName, "client_secret"),
+					resource.TestCheckResourceAttr(resourceName, "client_secrets.#", "1"),
+				),
+			},
+		},
+	})
+}
+
+func testAccAppConfigurationWebConfig(name, authMethod string) string {
+	return fmt.Sprintf(`
+%s
+resource "cidaas_app_configuration" "test" {
+  client_name = %q
+  client_type = "REGULAR_WEB"
+
+  grant_types    = ["authorization_code", "refresh_token"]
+  response_types = ["code"]
+
+  client_auth_config = {
+    token_endpoint_auth_method = %q
+  }
+
+  redirect_uris = {
+    redirect_uris       = ["https://example.com/callback"]
+    allowed_logout_urls = ["https://example.com"]
+  }
+
+  ownership_details = {
+    company_name    = "Terraform Acc Test Corp"
+    company_address = "1 Test Way"
+    company_website = "https://example.com"
+  }
+
+  scopes = {
+    allowed_scopes = ["openid", "email"]
+  }
+}
+`, acctest.ProviderConfig(), name, authMethod)
+}
+
+// #5744 / auth#3809: own client secret on create (app-srv v2.14.0+). A different value on the
+// existing app fails at plan time; removing the attribute keeps the secret.
+func TestAccAppConfiguration_OwnClientSecret(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-app-own-secret-" + acctest.RandString(8)
+	secret := "own-" + acctest.RandString(32)
+	resourceName := "cidaas_app_configuration.test"
+	withSecret := func(s string) string {
+		return strings.Replace(testAccAppConfigurationWebConfig(name, "client_secret_post"),
+			`client_type = "REGULAR_WEB"`, fmt.Sprintf("client_type = \"REGULAR_WEB\"\n  client_secret = %q", s), 1)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: withSecret(secret),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "client_secret", secret),
+					resource.TestCheckResourceAttr(resourceName, "client_secrets.#", "1"),
+					resource.TestCheckResourceAttrSet(resourceName, "token_lifetimes.token_lifetime_in_seconds"),
+				),
+			},
+			{Config: withSecret(secret), PlanOnly: true},
+			{
+				Config:      withSecret("other-" + acctest.RandString(32)),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`client_secret can't be changed on an existing app`),
+			},
+			{
+				Config: testAccAppConfigurationWebConfig(name, "client_secret_post"),
+				Check:  resource.TestCheckResourceAttr(resourceName, "client_secret", secret),
+			},
+		},
 	})
 }

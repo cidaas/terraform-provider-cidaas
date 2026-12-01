@@ -74,43 +74,57 @@ func (t *ConsentVersionConfig) extract(ctx context.Context) diag.Diagnostics {
 	return diags
 }
 
+// ValidateConfig checks consent_locales, scopes and required_fields against consent_type.
+// Values that aren't known yet (e.g. built from an input variable or another resource) are
+// skipped: they are checked again at plan time once known. Only null or a known empty value is
+// reported as missing (#2676).
 func (r *ConsentVersionResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, res *resource.ValidateConfigResponse) {
 	var config ConsentVersionConfig
 	res.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	res.Diagnostics.Append(config.extract(ctx)...)
+	if res.Diagnostics.HasError() || config.ConsentType.IsUnknown() {
+		return
+	}
+	consentType := config.ConsentType.ValueString()
 
+	// consent-srv stores locales lower-cased and treats de-DE and de-de as one entry (#2653).
 	localeMap := make(map[string]bool)
-
-	if !config.ConsentLocales.IsNull() && !config.ConsentLocales.IsUnknown() && len(config.consentLocale) > 0 {
-		for _, loc := range config.consentLocale {
-			locale := loc.Locale.ValueString()
-			if _, exists := localeMap[locale]; exists {
-				res.Diagnostics.AddError("Duplicate locale not allowed", fmt.Sprintf("Duplicate locale '%s' found in consent_locales", locale))
+	for _, loc := range config.consentLocale {
+		if !loc.Locale.IsUnknown() && !loc.Locale.IsNull() {
+			key := strings.ToLower(loc.Locale.ValueString())
+			if localeMap[key] {
+				res.Diagnostics.AddError("Duplicate locale not allowed", fmt.Sprintf("Duplicate locale '%s' found in consent_locales", loc.Locale.ValueString()))
 			}
-			if config.ConsentType.ValueString() == SCOPES && (loc.Content.IsNull() || loc.Content.ValueString() == "") {
-				res.Diagnostics.AddError("Missing required attribute", "attribute 'consent_locales.content' is required or can't be empty when consent_type is 'SCOPES'")
-			}
-			if config.ConsentType.ValueString() == SCOPES && !loc.URL.IsNull() && !loc.URL.IsUnknown() {
-				res.Diagnostics.AddError("Unsupported attribute", "attribute 'consent_locales.url' not supported when consent_type is 'SCOPES'")
-			}
-			if config.ConsentType.ValueString() == URL && (loc.URL.IsNull() || loc.URL.ValueString() == "") {
-				res.Diagnostics.AddError("Missing required attribute", "attribute 'consent_locales.url' is required or can't be empty when consent_type is 'URL'")
-			}
-			localeMap[locale] = true
+			localeMap[key] = true
+		}
+		if consentType == SCOPES && missingString(loc.Content) {
+			res.Diagnostics.AddError("Missing required attribute", "attribute 'consent_locales.content' is required or can't be empty when consent_type is 'SCOPES'")
+		}
+		if consentType == SCOPES && !loc.URL.IsNull() && !loc.URL.IsUnknown() {
+			res.Diagnostics.AddError("Unsupported attribute", "attribute 'consent_locales.url' not supported when consent_type is 'SCOPES'")
+		}
+		if consentType == URL && missingString(loc.URL) {
+			res.Diagnostics.AddError("Missing required attribute", "attribute 'consent_locales.url' is required or can't be empty when consent_type is 'URL'")
 		}
 	}
-	if config.ConsentType.ValueString() == SCOPES && config.Scopes.IsNull() {
+	if consentType == SCOPES && config.Scopes.IsNull() {
 		res.Diagnostics.AddError("Missing required attribute", "attribute 'scopes' is required when consent_type is 'SCOPES'")
 	}
-	if config.ConsentType.ValueString() == SCOPES && config.RequiredFields.IsNull() {
+	if consentType == SCOPES && config.RequiredFields.IsNull() {
 		res.Diagnostics.AddError("Missing required attribute", "attribute 'required_fields' is required when consent_type is 'SCOPES'")
 	}
-	if config.ConsentType.ValueString() == URL && !config.Scopes.IsNull() && !config.Scopes.IsUnknown() {
+	if consentType == URL && !config.Scopes.IsNull() && !config.Scopes.IsUnknown() {
 		res.Diagnostics.AddError("Unsupported attribute", "attribute 'scopes' not supported when consent_type is 'URL'")
 	}
-	if config.ConsentType.ValueString() == URL && !config.RequiredFields.IsNull() && !config.RequiredFields.IsUnknown() {
+	if consentType == URL && !config.RequiredFields.IsNull() && !config.RequiredFields.IsUnknown() {
 		res.Diagnostics.AddError("Unsupported attribute", "attribute 'required_fields' not supported when consent_type is 'URL'")
 	}
+}
+
+// missingString reports a null or known empty string. An unknown value isn't missing: it is only
+// known at plan / apply time.
+func missingString(v types.String) bool {
+	return v.IsNull() || (!v.IsUnknown() && v.ValueString() == "")
 }
 
 var consentversionSchema = schema.Schema{
@@ -167,12 +181,14 @@ var consentversionSchema = schema.Schema{
 			NestedObject: schema.NestedAttributeObject{
 				Attributes: map[string]schema.Attribute{
 					"content": schema.StringAttribute{
-						Optional:            true,
-						MarkdownDescription: "The content of the consent for the specified locale.",
+						Optional: true,
+						MarkdownDescription: "The content of the consent for the specified locale. For `consent_type = \"URL\"`, cidaas v4 accepts only an absolute http(s) URL " +
+							"or a single link such as `<a href=\"{{url}}\">Privacy policy</a>` (this is what the Admin UI stores). Set the value exactly as stored, otherwise every plan shows a diff.",
 					},
 					"locale": schema.StringAttribute{
-						Required:            true,
-						MarkdownDescription: "The locale tag (e.g. `en-US`, `de-DE`).",
+						Required: true,
+						MarkdownDescription: "The locale tag (e.g. `en-US`, `de-DE`). cidaas stores it in lower case (`de-de`); " +
+							"the provider reads it back as `de-DE`, so no diff is shown. The import identifier accepts either casing.",
 						Validators: []validator.String{
 							stringvalidator.OneOf(util.AllowedBCP47Locales...),
 						},
@@ -351,7 +367,11 @@ func (r *ConsentVersionResource) Read(ctx context.Context, req resource.ReadRequ
 	tflog.Debug(ctx, "processing consent locales")
 
 	for i, cl := range state.consentLocale {
-		res, err := r.cidaasClient.ConsentVersion.GetLocal(ctx, state.ID.ValueString(), cl.Locale.ValueString())
+		// Casing contract (#2653): consent-srv stores locales lower-cased and lower-cases the
+		// locale query before matching (consentVersionRepo, same as the former Node service), so
+		// the lookup is case-insensitive. State holds the canonical form (de-DE); send the stored
+		// form so the lookup doesn't depend on that.
+		res, err := r.cidaasClient.ConsentVersion.GetLocal(ctx, state.ID.ValueString(), strings.ToLower(cl.Locale.ValueString()))
 		if err != nil {
 			tflog.Error(ctx, "failed to read consent version locale via API", util.H{
 				"locale_index":       i,
@@ -382,11 +402,14 @@ func (r *ConsentVersionResource) Read(ctx context.Context, req resource.ReadRequ
 			state.RequiredFields = util.SetValueOrNull(res.Data.RequiredFields)
 		}
 
+		// consent-srv stores locales lower-cased (de-DE -> de-de); keep the spelling the
+		// validator requires so the configuration doesn't show a diff on every plan (#2653).
+		locale := util.CanonicalLocale(res.Data.Locale)
 		objValue := types.ObjectValueMust(
 			consentLocalObjectType.AttrTypes,
 			map[string]attr.Value{
 				"content": util.StringValueOrNull(&res.Data.Content),
-				"locale":  util.StringValueOrNull(&res.Data.Locale),
+				"locale":  util.StringValueOrNull(&locale),
 				"url":     util.StringValueOrNull(&res.Data.URL),
 			})
 		objectValues = append(objectValues, objValue)
@@ -502,7 +525,7 @@ func (r *ConsentVersionResource) ImportState(ctx context.Context, req resource.I
 			consentLocalObjectType.AttrTypes,
 			map[string]attr.Value{
 				"content": types.StringNull(),
-				"locale":  types.StringValue(locale),
+				"locale":  types.StringValue(util.CanonicalLocale(locale)),
 				"url":     types.StringNull(),
 			})
 		objectValues = append(objectValues, objValue)

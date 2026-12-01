@@ -26,6 +26,8 @@ func TestToModelSetsOwnerClient(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
+			"contacts":        types.ListNull(types.StringType),
 		}),
 	}
 	diags := cfg.extract(context.Background())
@@ -76,6 +78,8 @@ func TestToModelSendsPKCECodeChallengeMethod(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
+			"contacts":        types.ListNull(types.StringType),
 		}),
 	}
 	diags := cfg.extract(context.Background())
@@ -140,6 +144,8 @@ func TestToModelPreservesExplicitClientID(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
+			"contacts":        types.ListNull(types.StringType),
 		}),
 	}
 	diags := cfg.extract(context.Background())
@@ -184,6 +190,8 @@ func TestToModelSendsIdentityProviders(t *testing.T) {
 			"company_name":    types.StringValue("Co"),
 			"company_address": types.StringValue("Addr"),
 			"company_website": types.StringValue("https://example.com"),
+			"description":     types.StringNull(),
+			"contacts":        types.ListNull(types.StringType),
 		}),
 		IdentityProviders: types.ObjectValueMust(identityProvidersAttrTypes(), map[string]attr.Value{
 			"providers": types.ListValueMust(providerType, []attr.Value{
@@ -354,5 +362,36 @@ func TestFlattenAppConfigurationAdditionalAccessTokenPayload(t *testing.T) {
 	}
 	if cfg.AdditionalAccessTokenPayload.IsNull() || len(cfg.AdditionalAccessTokenPayload.Elements()) != 0 {
 		t.Fatalf("additional_access_token_payload=%v want empty set", cfg.AdditionalAccessTokenPayload)
+	}
+}
+
+// Values unknown in an update plan (state from an older provider, -refresh=false) are taken from
+// the app; known values and the client secret stay as planned.
+func TestFillUnknownFromApp(t *testing.T) {
+	t.Parallel()
+	app, diags := flattenAppConfiguration(client.AppConfigurationModel{
+		ClientID: "id-1", ClientName: "app", ClientType: "NON_INTERACTIVE", ClientDisplayName: "From UI",
+		HostedPagesLayoutID: "layout-1",
+		OwnershipDetails:    &client.OwnershipDetailsConfig{CompanyName: "Co", Description: "UI desc"},
+	})
+	if diags.HasError() {
+		t.Fatal(diags)
+	}
+	plan := app
+	plan.ClientName = types.StringValue("renamed")
+	plan.ClientDisplayName = types.StringUnknown()
+	plan.HostedPagesLayoutID = types.StringUnknown()
+	plan.ClientSecret = types.StringUnknown()
+	attrs := plan.OwnershipDetails.Attributes()
+	attrs["description"] = types.StringUnknown()
+	plan.OwnershipDetails = types.ObjectValueMust(ownershipDetailsAttrTypes(), attrs)
+	if !planHasUnknown(&plan) {
+		t.Fatal("planHasUnknown = false")
+	}
+	fillUnknownFromApp(&plan, app)
+	if plan.ClientDisplayName.ValueString() != "From UI" || plan.HostedPagesLayoutID.ValueString() != "layout-1" ||
+		plan.ClientName.ValueString() != "renamed" || !plan.ClientSecret.IsUnknown() ||
+		plan.OwnershipDetails.Attributes()["description"].(types.String).ValueString() != "UI desc" {
+		t.Fatalf("plan after fill: %+v", plan)
 	}
 }
