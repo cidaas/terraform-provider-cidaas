@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`cidaas_hosted_page`: "Duplicate Set Element" on refresh when hostedpages-srv stores a hosted page more than once.** A group can hold the same entry (same `hosted_page_id`, `locale`, `url` and `content`) several times, e.g. the default pages merged with the pages sent on create. `hosted_pages` is a set, so reading such a group failed with `Duplicate Set Element` on every `terraform plan` / `apply`, and the configuration could not be refreshed, updated or imported. Identical entries are now read as one.
+
 ## [4.1.3]
 
 ### Added
