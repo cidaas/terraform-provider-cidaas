@@ -47,7 +47,7 @@ resource "cidaas_app_configuration" "example" {
   }
 
   # Extra user attributes added as access token claims (Admin UI: "Additional Access Token Payload").
-  # Not allowed for NON_INTERACTIVE and SAML_SP. Omit to keep the value set on the app; [] clears it.
+  # Not allowed for SAML_SP. Omit to keep the value set on the app; [] clears it.
   additional_access_token_payload = ["email", "roles"]
 
   # Shown on the login and consent pages. Omit to keep the value set on the app; "" clears it.

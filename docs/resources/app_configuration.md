@@ -70,7 +70,7 @@ resource "cidaas_app_configuration" "example" {
   }
 
   # Extra user attributes added as access token claims (Admin UI: "Additional Access Token Payload").
-  # Not allowed for NON_INTERACTIVE and SAML_SP. Omit to keep the value set on the app; [] clears it.
+  # Not allowed for SAML_SP. Omit to keep the value set on the app; [] clears it.
   additional_access_token_payload = ["email", "roles"]
 
   # Shown on the login and consent pages. Omit to keep the value set on the app; "" clears it.
@@ -229,7 +229,7 @@ resource "cidaas_app_configuration" "secure_web" {
 
 ### Optional
 
-- `additional_access_token_payload` (Set of String) User attributes added as extra claims to the access token ("Additional Access Token Payload" in the Admin UI), e.g. `["email", "roles"]`. Not allowed for `NON_INTERACTIVE` and `SAML_SP` apps. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `[]` to clear it.
+- `additional_access_token_payload` (Set of String) User attributes added as extra claims to the access token ("Additional Access Token Payload" in the Admin UI), e.g. `["email", "roles"]`. Not allowed for `SAML_SP` apps. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `[]` to clear it.
 - `application_meta_data` (Map of String) Free-form string metadata of the app. When omitted, the current value on the app (e.g. set in the Admin UI) is kept on update; set `{}` to clear it. Non-string entries written by cidaas (e.g. `rfc7591` from dynamic client registration) are not shown and are never changed by this resource.
 - `application_type` (String) OIDC application type: `WEB` or `NATIVE`. When omitted, the current value on the app is kept.
 - `authentication_setup` (Attributes) Per-app authentication setup on Trustdesk (v4). Set these flags on the app via Terraform; tenant Default Authentication Setup is not managed by this provider. app-srv v2.14.0+ fills unset flags from the tenant defaults on create; flags not set here keep their current value on update. `login_spi` is app-only. Tenant-only flags such as `net_id` are not exposed here. Requires scopes `cidaas:apps_read` / `cidaas:apps_write`. (see [below for nested schema](#nestedatt--authentication_setup))

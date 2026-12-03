@@ -475,7 +475,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				ElementType: types.StringType,
 				MarkdownDescription: "User attributes added as extra claims to the access token " +
 					"(\"Additional Access Token Payload\" in the Admin UI), e.g. `[\"email\", \"roles\"]`. " +
-					"Not allowed for `NON_INTERACTIVE` and `SAML_SP` apps. When omitted, the current value on the app " +
+					"Not allowed for `SAML_SP` apps. When omitted, the current value on the app " +
 					"(e.g. set in the Admin UI) is kept on update; set `[]` to clear it.",
 				PlanModifiers: []planmodifier.Set{
 					useSettingsState{},
@@ -548,8 +548,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 
 // tokenPayloadForbiddenClientTypes cannot carry additional_access_token_payload
 // (app-model rule app.additional_access_token_payload.allowed): SAML_SP issues no OAuth
-// access tokens and NON_INTERACTIVE (M2M) tokens have no user claims.
-var tokenPayloadForbiddenClientTypes = []string{"NON_INTERACTIVE", "SAML_SP"}
+var tokenPayloadForbiddenClientTypes = []string{"SAML_SP"}
 
 // ValidateConfig checks the configuration against the app-srv rules for its client_type
 // (see resource_app_configuration_validate.go) and rejects additional_access_token_payload on
@@ -573,8 +572,8 @@ func (r *appConfigurationResource) ValidateConfig(ctx context.Context, req resou
 	}
 	if len(payload.Elements()) > 0 && slices.Contains(tokenPayloadForbiddenClientTypes, clientType.ValueString()) {
 		resp.Diagnostics.AddAttributeError(path.Root("additional_access_token_payload"), "additional_access_token_payload not allowed",
-			fmt.Sprintf("`additional_access_token_payload` is not supported for client_type %s: NON_INTERACTIVE (M2M) tokens carry no user claims "+
-				"and SAML_SP apps issue no OAuth access tokens. Remove the attribute or set it to `[]`.", clientType.ValueString()))
+			fmt.Sprintf("`additional_access_token_payload` is not supported for client_type %s: SAML_SP apps issue no OAuth access tokens. "+
+				"Remove the attribute or set it to `[]`.", clientType.ValueString()))
 	}
 }
 
