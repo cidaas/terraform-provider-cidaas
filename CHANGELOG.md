@@ -5,11 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.1.4]
 
 ### Fixed
 
-- **`cidaas_hosted_page`: "Duplicate Set Element" on refresh when hostedpages-srv stores a hosted page more than once.** A group can hold the same entry (same `hosted_page_id`, `locale`, `url` and `content`) several times, e.g. the default pages merged with the pages sent on create. `hosted_pages` is a set, so reading such a group failed with `Duplicate Set Element` on every `terraform plan` / `apply`, and the configuration could not be refreshed, updated or imported. Identical entries are now read as one.
+- **`cidaas_app_configuration.additional_access_token_payload` is accepted for `NON_INTERACTIVE` apps.** Setting it on a `NON_INTERACTIVE` app failed at `terraform plan` with "additional_access_token_payload not allowed". The plan-time check now only rejects `SAML_SP` apps, which issue no OAuth access tokens. The attribute docs, the example and the v3 → v4 migration guide are updated.
+- **`cidaas_hosted_page`: "Duplicate Set Element" error on `terraform plan` / `apply` for a hosted page group that stores the same page more than once.** hostedpages-srv can keep identical entries (same `hosted_page_id`, `locale`, `url` and `content`) in one group, e.g. the default pages and the pages sent on create. `hosted_pages` is a set, so reading such a group failed with `Duplicate Set Element`. The configuration could then no longer be refreshed, updated or imported. Identical entries are now read as one entry. Pages that differ in `locale` or `content` are kept as separate entries.
 
 ## [4.1.3]
 
