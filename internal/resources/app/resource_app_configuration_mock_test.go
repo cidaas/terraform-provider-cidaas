@@ -19,7 +19,7 @@ import (
 
 // mockAppConfigurationAPI mimics app-srv /app-srv/apps: PUT is a full replace (writable fields absent
 // from the body are reset, like apikit.ApplyReplace) and additional_access_token_payload is rejected
-// for NON_INTERACTIVE and SAML_SP (app.additional_access_token_payload.allowed).
+// for SAML_SP (app.additional_access_token_payload.allowed).
 type mockAppConfigurationAPI struct {
 	mu   sync.Mutex
 	apps map[string]map[string]any
@@ -215,7 +215,7 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 	}
 	validate := func(app map[string]any) bool {
 		if payload, _ := app["additional_access_token_payload"].([]any); len(payload) > 0 {
-			if ct := app["client_type"]; ct == "NON_INTERACTIVE" || ct == "SAML_SP" {
+			if ct := app["client_type"]; ct == "SAML_SP" {
 				fail(http.StatusBadRequest, "additional_access_token_payload is not allowed for client_type "+ct.(string))
 				return false
 			}
@@ -451,7 +451,7 @@ func TestAppConfigurationMock_AdditionalAccessTokenPayload(t *testing.T) {
 
 func TestAppConfigurationMock_AdditionalAccessTokenPayloadRejectedAtPlan(t *testing.T) {
 	m, server := newMockAppConfigurationAPI(t)
-	for _, clientType := range []string{"NON_INTERACTIVE", "SAML_SP"} {
+	for _, clientType := range []string{"SAML_SP"} {
 		t.Run(clientType, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
