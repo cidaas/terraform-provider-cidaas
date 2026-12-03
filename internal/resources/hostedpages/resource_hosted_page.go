@@ -303,6 +303,25 @@ func (r *hostedPageResource) Create(ctx context.Context, req resource.CreateRequ
 	})
 }
 
+// dedupeHostedPages drops entries that are identical in hosted_page_id, locale, url and content,
+// keeping the first occurrence and the order. hostedpages-srv can store the same entry more than
+// once (e.g. defaults merged with the sent pages on upsert). hosted_pages is a set, and a set with
+// two equal elements fails with "Duplicate Set Element", which would block every refresh.
+func dedupeHostedPages(pages []cidaas.HostedPageData) []cidaas.HostedPageData {
+	type key struct{ id, locale, url, content string }
+	seen := make(map[key]struct{}, len(pages))
+	out := make([]cidaas.HostedPageData, 0, len(pages))
+	for _, p := range pages {
+		k := key{p.HostedPageID, p.Locale, p.URL, p.Content}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, p)
+	}
+	return out
+}
+
 func (r *hostedPageResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state HostedPageConfig
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -342,7 +361,7 @@ func (r *hostedPageResource) Read(ctx context.Context, req resource.ReadRequest,
 	}
 
 	var objectValues []attr.Value
-	for _, sc := range res.Data.HostedPages {
+	for _, sc := range dedupeHostedPages(res.Data.HostedPages) {
 		hostedPageID := sc.HostedPageID
 		local := sc.Locale
 		url := sc.URL
