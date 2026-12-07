@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Plan-time checks matching webhook-srv: at most 100 characters (bytes), no leading or trailing whitespace (webhook-srv trims it), and none of `` / | < > * ` ´ ' # , ; ! ? \ $ { } + ``.
   - On webhook-srv versions before v1.14.0 the name is dropped. A configured name then fails with a clear error instead of "Provider produced inconsistent result after apply", and a webhook created in that apply is deleted again. Webhooks without a name work as before.
 
+### Fixed
+
+- **`cidaas_registration_field`: `terraform apply` reset the group flag (`is_group`) of the field.** The provider sent `"is_group": false` on every create and update, and fieldsetup-srv stores the whole payload, so a field marked as a group outside Terraform (Admin UI, or SYSTEM groups seeded by cidaas such as `address`) lost the flag. The provider now reads the field before writing it and sends the stored `is_group` back unchanged; for a new field it is not sent. `is_group` is still not configurable in Terraform.
+- **`cidaas_registration_field` docs and examples:** removed `is_group` ([GitHub #24](https://github.com/cidaas/terraform-provider-cidaas/issues/24)). The attribute was removed from the resource in 3.5.5, but the resource page and the examples (`resource.tf`, `text.tf`, `number.tf`, `date.tf`, `checkbox.tf`, `consent.tf`, `select_multiselect_radio.tf`, `registration_group.tf`) still set it, so copying them failed with `An argument named "is_group" is not expected here`.
+
 ## [4.1.4]
 
 ### Fixed

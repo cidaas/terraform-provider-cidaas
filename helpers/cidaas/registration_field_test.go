@@ -51,7 +51,6 @@ func TestRegField_Upsert_Success(t *testing.T) {
 		IsSearchable:                             true,
 		OverwriteWithNullValueFromSocialProvider: false,
 		Enabled:                                  true,
-		IsGroup:                                  false,
 		IsList:                                   false,
 		ParentGroupID:                            "",
 		ClassName:                                "form-control",
@@ -409,7 +408,6 @@ func TestRegField_Upsert_WithBooleanFlags(t *testing.T) {
 		IsSearchable:                             false,
 		OverwriteWithNullValueFromSocialProvider: true,
 		Enabled:                                  true,
-		IsGroup:                                  false,
 		IsList:                                   true,
 	}
 
