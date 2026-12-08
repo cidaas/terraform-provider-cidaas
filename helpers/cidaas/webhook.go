@@ -18,6 +18,7 @@ var (
 
 type WebhookModel struct {
 	ID                string        `json:"_id,omitempty"`
+	Name              string        `json:"name,omitempty"`
 	AuthType          string        `json:"auth_type,omitempty"`
 	URL               string        `json:"url,omitempty"`
 	Events            []string      `json:"events,omitempty"`

@@ -20,6 +20,8 @@ The `cidaas_webhook` resource manages Webhook integration settings in Cidaas.
 # to other options by simply updating the auth_type value without needing to modify other parts of the configuration.
 
 resource "cidaas_webhook" "sample_webhook" {
+  # Optional display name shown in the Admin UI instead of the URL (webhook-srv v1.14.0+).
+  name      = "CRM account sync"
   auth_type = "APIKEY"
   url       = "https://cidaas.de/webhook-srv/webhook"
   events = [
@@ -55,6 +57,7 @@ resource "cidaas_webhook" "sample_webhook" {
 - `apikey_config` (Attributes) API Key authentication details. (see [below for nested schema](#nestedatt--apikey_config))
 - `cidaas_auth_config` (Attributes) OAuth2 client details. (see [below for nested schema](#nestedatt--cidaas_auth_config))
 - `disable` (Boolean) Flag indicating if the webhook is disabled.
+- `name` (String) Display name of the webhook, shown in the Admin UI instead of the URL. At most 100 characters, no leading or trailing spaces, and none of these characters: `` / | < > * ` ´ ' # , ; ! ? \ $ { } + ``. Requires webhook-srv v1.14.0 or later. When omitted, the name stored on the webhook (e.g. set in the Admin UI) is kept. webhook-srv can't remove a name, so removing the attribute keeps the current name.
 - `totp_config` (Attributes) TOTP authentication details. (see [below for nested schema](#nestedatt--totp_config))
 
 ### Read-Only

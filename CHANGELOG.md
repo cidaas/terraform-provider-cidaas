@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.5]
+
+### Added
+
+- **`cidaas_webhook.name`:** display name of the webhook, shown in the Admin UI instead of the URL ([GitHub #31](https://github.com/cidaas/terraform-provider-cidaas/issues/31)). Needs webhook-srv v1.14.0 or later.
+  - Optional + Computed: when omitted, the name stored on the webhook (e.g. set in the Admin UI) is kept and read into state. webhook-srv can't remove a name, so removing the attribute keeps the current name.
+  - Plan-time checks matching webhook-srv: at most 100 characters (bytes), no leading or trailing whitespace (webhook-srv trims it), and none of `` / | < > * ` ´ ' # , ; ! ? \ $ { } + ``.
+  - On webhook-srv versions before v1.14.0 the name is dropped. A configured name then fails with a clear error instead of "Provider produced inconsistent result after apply", and a webhook created in that apply is deleted again. Webhooks without a name work as before.
+
 ## [4.1.4]
 
 ### Fixed
