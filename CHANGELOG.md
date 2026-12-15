@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Plan-time checks matching webhook-srv: at most 100 characters (bytes), no leading or trailing whitespace (webhook-srv trims it), and none of `` / | < > * ` ´ ' # , ; ! ? \ $ { } + ``.
   - On webhook-srv versions before v1.14.0 the name is dropped. A configured name then fails with a clear error instead of "Provider produced inconsistent result after apply", and a webhook created in that apply is deleted again. Webhooks without a name work as before.
 
+### Fixed
+
+- **`cidaas_registration_field`: `field_definition.regexes` composes a much smaller regex.** The AND-merged `regex` for length, contains and charset rules no longer lists every combination of total length and letter position. Matching is unchanged. The composed `regex` is now shorter, so an existing configuration using `regexes` shows a change on `field_definition.regex` in the next plan. Apply it once to update the stored value.
+
 ## [4.1.4]
 
 ### Fixed
