@@ -735,7 +735,7 @@ func (r *appConfigurationResource) Delete(ctx context.Context, req resource.Dele
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.AppConfiguration.Delete(ctx, state.ClientID.ValueString()); err != nil {
+	if err := r.client.AppConfiguration.Delete(ctx, state.ClientID.ValueString()); err != nil && !errors.Is(err, client.ErrNotFound) {
 		resp.Diagnostics.AddError("Delete app configuration failed", err.Error())
 	}
 }

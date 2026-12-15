@@ -15,9 +15,11 @@ import (
 
 // Plan-time mirror of the app-srv rules for the settings added in #2610 (app-model
 // ClientAuthConfig.Validate, cibavalidation.Validate and the rule registry entries marked
-// runtime_enforced). app-srv validates the whole app on every PUT, so a value kept from the app
-// (attribute omitted in the configuration, taken from state) is checked too. Unknown values
-// (references resolved at apply) are skipped; the provider is never stricter than app-srv.
+// runtime_enforced). For most settings a value kept from the app (omitted in HCL, taken from
+// state) is checked too, because app-srv validates the whole app on every PUT. ciba_config is
+// the exception: only configured values are checked so moved/imported public apps with leftover
+// tenant ciba defaults can still plan empty (#2655). Unknown values are skipped; the provider is
+// never stricter than app-srv.
 
 // effValue is the effective value of an attribute: known (s / b / n set) or unknown.
 type effValue struct {
@@ -157,9 +159,22 @@ func validateClientKeys(r *settingsReader) clientKeys {
 	return clientKeys{method: method, hasURI: hasURI, hasJWKS: hasJWKS, keysKnown: keysKnown}
 }
 
+// objectInConfig reports whether path is present (non-null) in the Terraform configuration.
+func (r *settingsReader) objectInConfig(p path.Path) bool {
+	var cfg attr.Value
+	r.diags.Append(r.config.GetAttribute(r.ctx, p, &cfg)...)
+	return cfg != nil && !cfg.IsNull()
+}
+
 // validateCiba mirrors cibavalidation.Validate and the CIBA rules of the rule registry.
+// Only runs when ciba_config is in the configuration. Values kept from state (omitted in HCL)
+// are not plan-checked so moved/imported public apps with leftover tenant ciba defaults can still
+// produce an empty plan; app-srv rejects invalid combos on PUT with APP10015.
 func validateCiba(r *settingsReader, ct string, method effValue) {
 	p := path.Root("ciba_config")
+	if !r.objectInConfig(p) {
+		return
+	}
 	mode := r.value(p.AtName("backchannel_token_delivery_mode"))
 	endpoint := r.value(p.AtName("backchannel_client_notification_endpoint"))
 	alg := r.value(p.AtName("backchannel_authentication_request_signing_alg"))

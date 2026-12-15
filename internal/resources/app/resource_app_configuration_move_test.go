@@ -213,6 +213,20 @@ func TestRead_NotFoundErrors(t *testing.T) {
 	}
 }
 
+func TestDelete_NotFoundSucceeds(t *testing.T) {
+	ctx := context.Background()
+	r := &appConfigurationResource{
+		client: newAppTestClient(t, http.StatusNotFound, `{"success":false,"status":404,"error":"Invalid clientId Info","code":"APP10012"}`),
+	}
+	state := makeReadState(t, r, "already-gone")
+	resp := resource.DeleteResponse{}
+
+	r.Delete(ctx, resource.DeleteRequest{State: state}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Delete must treat 404 as success, got: %v", resp.Diagnostics)
+	}
+}
+
 // TestMoveThenRead_MissingAppErrors is the production seam: MoveState (no client) then Read 404.
 func TestMoveThenRead_MissingAppErrors(t *testing.T) {
 	ctx := context.Background()
