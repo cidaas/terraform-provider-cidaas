@@ -12,7 +12,9 @@ import (
 	"github.com/Cidaas/terraform-provider-cidaas/internal/acctest"
 	"github.com/Cidaas/terraform-provider-cidaas/internal/client"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 )
 
 func TestAccAppConfiguration_Basic(t *testing.T) {
@@ -430,4 +432,132 @@ func TestAccAppConfiguration_OwnClientSecret(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccAppConfiguration_MoveFromLegacyApp covers #2655: moved block from cidaas_app →
+// cidaas_app_configuration with matching HCL yields an empty plan (no destroy/create).
+func TestAccAppConfiguration_MoveFromLegacyApp(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-move-" + acctest.RandString(8)
+	legacyName := "cidaas_app.test"
+	resourceName := "cidaas_app_configuration.test"
+	var clientID, clientSecret string
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_8_0),
+		},
+		CheckDestroy: testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccLegacyAppForMoveConfig(name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(legacyName, "client_id"),
+					func(s *terraform.State) error {
+						rs, ok := s.RootModule().Resources[legacyName]
+						if !ok {
+							return fmt.Errorf("resource %s not found", legacyName)
+						}
+						clientID = rs.Primary.Attributes["client_id"]
+						clientSecret = rs.Primary.Attributes["client_secret"]
+						if clientID == "" {
+							return fmt.Errorf("empty client_id after create")
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: testAccAppConfigurationMovedFromLegacyConfig(name),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					func(s *terraform.State) error {
+						rs, ok := s.RootModule().Resources[resourceName]
+						if !ok {
+							return fmt.Errorf("resource %s not found after move", resourceName)
+						}
+						if got := rs.Primary.Attributes["client_id"]; got != clientID {
+							return fmt.Errorf("client_id changed after move: got %q want %q", got, clientID)
+						}
+						if got := rs.Primary.Attributes["client_secret"]; got != clientSecret {
+							return fmt.Errorf("client_secret changed after move: got %q want %q", got, clientSecret)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func testAccLegacyAppForMoveConfig(name string) string {
+	return fmt.Sprintf(`
+%s
+resource "cidaas_app" "test" {
+  client_name         = %q
+  client_type         = "SINGLE_PAGE"
+  company_name        = "Terraform Acc Test Corp"
+  company_address     = "1 Test Way"
+  company_website     = "https://example.com"
+  redirect_uris       = ["https://example.com/callback"]
+  allowed_logout_urls = ["https://example.com"]
+  allowed_scopes      = ["openid"]
+  response_types      = ["code"]
+  grant_types         = ["authorization_code"]
+}
+`, acctest.ProviderConfig(), name)
+}
+
+func testAccAppConfigurationMovedFromLegacyConfig(name string) string {
+	return fmt.Sprintf(`
+%s
+resource "cidaas_app_configuration" "test" {
+  client_name = %q
+  client_type = "SINGLE_PAGE"
+
+  grant_types    = ["authorization_code"]
+  response_types = ["code"]
+
+  pkce = {
+    require_pkce          = true
+    code_challenge_method = ["S256"]
+  }
+
+  client_auth_config = {
+    token_endpoint_auth_method = "none"
+  }
+
+  redirect_uris = {
+    redirect_uris       = ["https://example.com/callback"]
+    allowed_logout_urls = ["https://example.com"]
+  }
+
+  ownership_details = {
+    company_name    = "Terraform Acc Test Corp"
+    company_address = "1 Test Way"
+    company_website = "https://example.com"
+  }
+
+  scopes = {
+    allowed_scopes = ["openid"]
+  }
+}
+
+moved {
+  from = cidaas_app.test
+  to   = cidaas_app_configuration.test
+}
+`, acctest.ProviderConfig(), name)
 }

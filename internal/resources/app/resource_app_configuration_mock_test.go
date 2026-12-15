@@ -136,6 +136,13 @@ func (m *mockAppConfigurationAPI) lastPut() map[string]any {
 	return m.puts[len(m.puts)-1]
 }
 
+// removeApp deletes an app the way an Admin UI / API delete would (next Read sees 404).
+func (m *mockAppConfigurationAPI) removeApp(clientID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.apps, clientID)
+}
+
 func newMockAppConfigurationAPI(t *testing.T) (*mockAppConfigurationAPI, *httptest.Server) {
 	t.Helper()
 	m := &mockAppConfigurationAPI{apps: map[string]map[string]any{}}
@@ -872,6 +879,25 @@ resource "cidaas_app_configuration" "test" {
 					}
 					return nil
 				},
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_ReadNotFoundErrorsAfterExternalDelete covers #2655 fail-closed Read:
+// a missing app must error (not RemoveResource → planned create).
+func TestAppConfigurationMock_ReadNotFoundErrorsAfterExternalDelete(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	cfg := mockAppConfigurationConfig(server.URL, "NON_INTERACTIVE", `["openid"]`, "")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				PreConfig:   func() { m.removeApp("client-1") },
+				Config:      cfg,
+				ExpectError: regexp.MustCompile(`App configuration not found`),
 			},
 		},
 	})

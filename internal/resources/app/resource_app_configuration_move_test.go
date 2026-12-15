@@ -153,7 +153,7 @@ func TestMoveFromLegacyApp_EmptyClientIDError(t *testing.T) {
 	ctx := context.Background()
 	r := &appConfigurationResource{}
 
-	for _, cid := range []*string{nil, strPtr("")} {
+	for _, cid := range []*string{nil, strPtr(""), strPtr("   ")} {
 		req := resource.MoveStateRequest{
 			SourceTypeName:        "cidaas_app",
 			SourceProviderAddress: "registry.terraform.io/cidaas/cidaas",
