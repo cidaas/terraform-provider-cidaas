@@ -26,6 +26,7 @@ var (
 	_ resource.ResourceWithImportState    = &appConfigurationResource{}
 	_ resource.ResourceWithValidateConfig = &appConfigurationResource{}
 	_ resource.ResourceWithModifyPlan     = &appConfigurationResource{}
+	_ resource.ResourceWithMoveState      = &appConfigurationResource{}
 
 	clientTypeValues = []string{
 		"NON_INTERACTIVE",
