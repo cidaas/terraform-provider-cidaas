@@ -26,29 +26,31 @@ type AllRegFieldResponse struct {
 }
 
 type RegistrationFieldConfig struct {
-	Internal                                 bool                 `json:"internal"`
-	ReadOnly                                 bool                 `json:"readOnly"`
-	Claimable                                bool                 `json:"claimable"`
-	Required                                 bool                 `json:"required"`
-	Unique                                   bool                 `json:"unique"`
-	IsSearchable                             bool                 `json:"isSearchable"`
-	OverwriteWithNullValueFromSocialProvider bool                 `json:"overwriteWithNullValueFromSocialProvider"`
-	ConsentRefs                              []string             `json:"consent_refs,omitempty"`
-	Scopes                                   []string             `json:"scopes,omitempty"`
-	Enabled                                  bool                 `json:"enabled"`
-	LocaleTexts                              []*LocaleText        `json:"localeTexts,omitempty"`
-	IsGroup                                  bool                 `json:"is_group"`
-	IsList                                   bool                 `json:"is_list"`
-	ParentGroupID                            string               `json:"parent_group_id,omitempty"`
-	FieldType                                string               `json:"fieldType,omitempty"`
-	ID                                       string               `json:"_id,omitempty"`
-	FieldKey                                 string               `json:"fieldKey,omitempty"`
-	DataType                                 string               `json:"dataType,omitempty"`
-	Order                                    int64                `json:"order,omitempty"`
-	BaseDataType                             string               `json:"baseDataType,omitempty"`
-	FieldDefinition                          *FieldDefinition     `json:"fieldDefinition,omitempty"`
-	ClassName                                string               `json:"className,omitempty"`
-	RemoteSettings                           *RemoteFieldSettings `json:"remoteFieldSettings,omitempty"`
+	Internal                                 bool          `json:"internal"`
+	ReadOnly                                 bool          `json:"readOnly"`
+	Claimable                                bool          `json:"claimable"`
+	Required                                 bool          `json:"required"`
+	Unique                                   bool          `json:"unique"`
+	IsSearchable                             bool          `json:"isSearchable"`
+	OverwriteWithNullValueFromSocialProvider bool          `json:"overwriteWithNullValueFromSocialProvider"`
+	ConsentRefs                              []string      `json:"consent_refs,omitempty"`
+	Scopes                                   []string      `json:"scopes,omitempty"`
+	Enabled                                  bool          `json:"enabled"`
+	LocaleTexts                              []*LocaleText `json:"localeTexts,omitempty"`
+	// IsGroup is not managed by Terraform (removed from the schema in 3.5.5). fieldsetup-srv stores the
+	// whole payload with $set, so the provider sends back the stored value (nil = omitted).
+	IsGroup         *bool                `json:"is_group,omitempty"`
+	IsList          bool                 `json:"is_list"`
+	ParentGroupID   string               `json:"parent_group_id,omitempty"`
+	FieldType       string               `json:"fieldType,omitempty"`
+	ID              string               `json:"_id,omitempty"`
+	FieldKey        string               `json:"fieldKey,omitempty"`
+	DataType        string               `json:"dataType,omitempty"`
+	Order           int64                `json:"order,omitempty"`
+	BaseDataType    string               `json:"baseDataType,omitempty"`
+	FieldDefinition *FieldDefinition     `json:"fieldDefinition,omitempty"`
+	ClassName       string               `json:"className,omitempty"`
+	RemoteSettings  *RemoteFieldSettings `json:"remoteFieldSettings,omitempty"`
 }
 
 // UnmarshalJSON reads localeTexts or Trustdesk localeText (object or array).
