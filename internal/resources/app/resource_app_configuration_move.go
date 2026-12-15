@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
-	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -13,11 +13,10 @@ import (
 )
 
 const (
-	providerName           = "cidaas"
-	providerNamespace      = "cidaas"
-	inProcessTestNamespace = "hashicorp"
-	legacyAppResourceType  = "cidaas_app"
-	clientIDAttr           = "client_id"
+	providerName          = "cidaas"
+	providerNamespace     = "cidaas"
+	legacyAppResourceType = "cidaas_app"
+	clientIDAttr          = "client_id"
 	// movedFromLegacyAppKey marks, in private state, a cidaas_app_configuration that a `moved`
 	// block took over from cidaas_app and that has not been read from app-srv yet. Read uses it to
 	// fail instead of planning a create when the app is missing, and clears it after the first
@@ -27,6 +26,11 @@ const (
 )
 
 var movedFromLegacyAppValue = []byte(`true`)
+
+// extraProviderNamespaces are further accepted source namespaces besides providerNamespace. It is
+// empty in the provider binary; the package's tests add "hashicorp", the namespace
+// terraform-plugin-testing gives in-process providers (resource_app_configuration_move_hooks_test.go).
+var extraProviderNamespaces []string
 
 type privateStateGetter interface {
 	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
@@ -63,16 +67,14 @@ func (r *appConfigurationResource) MoveState(_ context.Context) []resource.State
 
 // isCidaasProviderAddress reports whether addr is this provider.
 // Published installs use registry.terraform.io/cidaas/cidaas (mirrors and private registries keep
-// the namespace/name). terraform-plugin-testing ProtoV6 factories use
-// registry.terraform.io/hashicorp/<name> (Terraform's default namespace for in-process
-// providers), which is accepted only in test binaries.
+// the namespace/name). Other namespaces only when listed in extraProviderNamespaces (tests).
 func isCidaasProviderAddress(addr string) bool {
 	parts := strings.Split(strings.ToLower(strings.TrimSpace(addr)), "/")
 	if len(parts) < 3 {
 		return false
 	}
 	name, ns := parts[len(parts)-1], parts[len(parts)-2]
-	return name == providerName && (ns == providerNamespace || (testing.Testing() && ns == inProcessTestNamespace))
+	return name == providerName && (ns == providerNamespace || slices.Contains(extraProviderNamespaces, ns))
 }
 
 // moveFromLegacyApp copies only client_id. MoveResourceState runs without the resource's

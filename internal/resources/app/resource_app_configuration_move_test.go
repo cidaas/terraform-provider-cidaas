@@ -212,7 +212,7 @@ func TestIsCidaasProviderAddress(t *testing.T) {
 		{"registry.terraform.io/cidaas/cidaas", true},
 		{"REGISTRY.TERRAFORM.IO/CIDAAS/CIDAAS", true},
 		{"terraform.example.com/cidaas/cidaas", true},    // mirror / private registry
-		{"registry.terraform.io/hashicorp/cidaas", true}, // accepted only in test binaries (testing.Testing())
+		{"registry.terraform.io/hashicorp/cidaas", true}, // only via extraProviderNamespaces (test hook)
 		{"registry.terraform.io/other/cidaas", false},
 		{"registry.terraform.io/cidaas/other", false},
 		{"cidaas", false},
@@ -222,6 +222,20 @@ func TestIsCidaasProviderAddress(t *testing.T) {
 		if got := isCidaasProviderAddress(tc.addr); got != tc.want {
 			t.Fatalf("isCidaasProviderAddress(%q)=%v want %v", tc.addr, got, tc.want)
 		}
+	}
+}
+
+// TestIsCidaasProviderAddress_ProductionNamespaces: the provider binary (no test hook) only accepts
+// the cidaas namespace, not the in-process test namespace.
+func TestIsCidaasProviderAddress_ProductionNamespaces(t *testing.T) {
+	saved := extraProviderNamespaces
+	extraProviderNamespaces = nil
+	t.Cleanup(func() { extraProviderNamespaces = saved })
+	if isCidaasProviderAddress("registry.terraform.io/hashicorp/cidaas") {
+		t.Fatal("hashicorp/cidaas must not be accepted without the test hook")
+	}
+	if !isCidaasProviderAddress("registry.terraform.io/cidaas/cidaas") {
+		t.Fatal("cidaas/cidaas must be accepted")
 	}
 }
 
