@@ -393,6 +393,16 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if !req.State.Raw.IsNull() && isMovedFromLegacyApp(ctx, req.Private) {
+		// Read clears the marker, so it is only still set when the plan skipped the refresh
+		// (-refresh=false) right after a `moved` block: the state then holds only client_id, and an
+		// apply would send a guessed update and fail with "inconsistent result" (#2655).
+		resp.Diagnostics.AddError("Refresh required after moving from cidaas_app",
+			"This cidaas_app_configuration was just moved from cidaas_app and has not been read from cidaas yet, "+
+				"so its state only holds client_id. Run terraform plan / apply without -refresh=false once; "+
+				"after that, -refresh=false works as usual.")
+		return
+	}
 	resp.Diagnostics.Append(planNoCibaForPublicClient(ctx, req.Config, &resp.Plan)...)
 	if resp.Diagnostics.HasError() {
 		return

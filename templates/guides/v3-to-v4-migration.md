@@ -237,13 +237,14 @@ Only `client_id` is carried over from the `cidaas_app` state. Terraform then rea
 
 **Caveats**
 
-- **A refresh is required.** Don't run the first plan after the move with `-refresh=false`: the state holds only `client_id` until it is read, so the plan would show differences.
+- **A refresh is required.** Don't run the first plan after the move with `-refresh=false`: the state holds only `client_id` until the app is read, so the plan stops with `Refresh required after moving from cidaas_app`. Run it once with a refresh; after that `-refresh=false` works as usual.
 - `hosted_page_group` (a group **name** on `cidaas_app`) becomes `hosted_pages_layout_id` (a layout **ID**). Reference the `cidaas_hosted_page_layout` whose ID cidaas stores for the app; otherwise the plan shows an in-place update.
 - Resources the app references that move to new types (for example `cidaas_social_provider` → `cidaas_federation_provider`) need their own migration. Their IDs on the app stay the same.
 - Legacy-only attributes (for example `client_secret_wo`, the group fields) must be removed from the configuration; see the mapping table.
 - **The app must exist.** If cidaas has no app with that `client_id` (deleted, or the provider points at another tenant), the plan fails with `App moved from cidaas_app not found` instead of creating a new app. Check `base_url` and the app, or remove the `moved` block.
 - Any later difference between the configuration and the app is an **in-place update** of the same app, never a replacement.
 - **CIBA on public clients.** cidaas gives every app created through the legacy API the CIBA setting `backchannel_token_delivery_mode = "poll"`, also public clients (`token_endpoint_auth_method = "none"`), although CIBA needs a confidential client. `cidaas_app_configuration` doesn't show this leftover for a public client, and the next update removes it from the app. Nothing to do in the configuration.
+- **Apps without `enabled`.** Apps created through the legacy API on a v4 tenant can be stored without `enabled`, and cidaas then rejects their logins (`invalid_client: unknown client`). This is not caused by the move. Set `enabled = true` in `cidaas_app_configuration`; the next apply stores it.
 
 **Rollback**
 

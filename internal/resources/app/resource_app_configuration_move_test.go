@@ -485,3 +485,36 @@ func TestRead_AppWithoutOwnershipDetails(t *testing.T) {
 		t.Fatalf("state: ownership %v name %q diags %v", got.OwnershipDetails, got.ClientName.ValueString(), resp.Diagnostics)
 	}
 }
+
+// TestModifyPlan_RefreshRequiredAfterMove: with -refresh=false right after a move, Read hasn't run
+// and the marker is still set; the plan must stop with a clear error instead of planning a guessed
+// update (live test on test-qc-prod: "inconsistent result after apply" for owner / signing_key_config).
+func TestModifyPlan_RefreshRequiredAfterMove(t *testing.T) {
+	ctx := context.Background()
+	r := &appConfigurationResource{}
+	state := makeReadState(t, r, "moved-app")
+	for _, moved := range []bool{true, false} {
+		req := resource.ModifyPlanRequest{
+			State:  state,
+			Plan:   tfsdk.Plan{Raw: state.Raw, Schema: state.Schema},
+			Config: tfsdk.Config{Raw: state.Raw, Schema: state.Schema},
+		}
+		req.Private = newPrivate(req.Private)
+		if moved {
+			if d := req.Private.SetKey(ctx, movedFromLegacyAppKey, movedFromLegacyAppValue); d.HasError() {
+				t.Fatal(d)
+			}
+		}
+		resp := resource.ModifyPlanResponse{Plan: req.Plan}
+		r.ModifyPlan(ctx, req, &resp)
+		found := false
+		for _, d := range resp.Diagnostics {
+			if d.Summary() == "Refresh required after moving from cidaas_app" {
+				found = true
+			}
+		}
+		if found != moved {
+			t.Fatalf("moved=%v: refresh-required error present = %v (diags %v)", moved, found, resp.Diagnostics)
+		}
+	}
+}
