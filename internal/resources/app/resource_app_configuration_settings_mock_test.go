@@ -281,30 +281,3 @@ func TestAppConfigurationMock_SettingsRulesAtPlan(t *testing.T) {
 		})
 	}
 }
-
-// TestAppConfigurationMock_KeptCibaDoesNotBlockPublicPlan: leftover ciba on a public app
-// (apps-srv / Admin UI defaults) must not fail plan when ciba_config is omitted — required for
-// empty plan after moved block (#2655). Explicit ciba_config in HCL still errors (cases above).
-func TestAppConfigurationMock_KeptCibaDoesNotBlockPublicPlan(t *testing.T) {
-	m, server := newMockAppConfigurationAPI(t)
-	const id = "client-1"
-	cfg := preserveConfig(server.URL, `["openid"]`, spaFlowAttrs)
-
-	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{Config: cfg},
-			{
-				PreConfig: func() {
-					m.setTopField(id, "ciba_config", map[string]any{
-						"backchannel_token_delivery_mode": "poll",
-					})
-				},
-				Config: cfg,
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
-				},
-			},
-		},
-	})
-}

@@ -14,6 +14,7 @@ import (
 
 	acctest "github.com/Cidaas/terraform-provider-cidaas/internal/test"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -28,6 +29,11 @@ type mockAppConfigurationAPI struct {
 	// even when the request carries client_secrets (v2.14.0+ keeps them, auth#3809).
 	ignoreSuppliedSecret bool
 	deletes              int
+	// creates counts POST /app-srv/apps (new v3 apps), so tests can assert no second app is made.
+	creates int
+	// legacy holds the v1 view (/apps-srv/clients, used by cidaas_app) of apps created through
+	// the legacy API. Like app-srv, v1 and v3 share one app: the v3 document lives in apps.
+	legacy map[string]map[string]any
 	// normalize, when set, rewrites a created / updated app the way app-srv stores it
 	// (e.g. omitempty fields drop false / 0 / "").
 	normalize func(app map[string]any)
@@ -195,6 +201,10 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "mock-token"})
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/apps-srv/clients") {
+		m.serveLegacy(w, r, respond, fail)
+		return
+	}
 	if !strings.HasPrefix(r.URL.Path, "/app-srv/apps") {
 		fail(http.StatusNotFound, "not found")
 		return
@@ -235,6 +245,7 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		if !validate(body) {
 			return
 		}
+		m.creates++
 		id := fmt.Sprintf("client-%d", len(m.apps)+1)
 		body["_id"], body["client_id"], body["created_time"] = id, id, "2026-01-01T00:00:00Z"
 		body["signing_key_config"] = map[string]any{"active_kid": "kid-1"}
@@ -884,9 +895,10 @@ resource "cidaas_app_configuration" "test" {
 	})
 }
 
-// TestAppConfigurationMock_ReadNotFoundRemovesFromState verifies standard drift recovery:
-// an app deleted outside Terraform is removed from state so Terraform plans a recreate.
-func TestAppConfigurationMock_ReadNotFoundRemovesFromState(t *testing.T) {
+// TestAppConfigurationMock_ReadNotFoundRecreatesWithoutMove: an app_configuration that was never
+// moved keeps the normal behaviour on 404 (removed from state, recreated). The #2655 404 error is
+// limited to the first read after a moved block.
+func TestAppConfigurationMock_ReadNotFoundRecreatesWithoutMove(t *testing.T) {
 	m, server := newMockAppConfigurationAPI(t)
 	cfg := mockAppConfigurationConfig(server.URL, "NON_INTERACTIVE", `["openid"]`, "")
 
@@ -895,10 +907,68 @@ func TestAppConfigurationMock_ReadNotFoundRemovesFromState(t *testing.T) {
 		Steps: []resource.TestStep{
 			{Config: cfg},
 			{
-				PreConfig:          func() { m.removeApp("client-1") },
-				Config:             cfg,
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: true,
+				PreConfig: func() { m.removeApp("client-1") },
+				Config:    cfg,
+				Check: func(*terraform.State) error {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					if m.creates != 2 {
+						return fmt.Errorf("expected the deleted app to be recreated (2 creates), got %d", m.creates)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_AppWithoutOwnershipDetails: an app without owner_ship_details (e.g.
+// created outside Terraform) can be imported and refreshed. ownership_details is required in the
+// configuration, so the plan is a normal in-place update that sets it, not a provider error.
+func TestAppConfigurationMock_AppWithoutOwnershipDetails(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	cfg := mockAppConfigurationConfig(server.URL, "NON_INTERACTIVE", `["openid"]`, "")
+	dropOwnership := func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.apps["client-1"], "owner_ship_details")
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				// Import reads the app: it used to fail with a value conversion error.
+				PreConfig:     dropOwnership,
+				Config:        cfg,
+				ResourceName:  "cidaas_app_configuration.test",
+				ImportState:   true,
+				ImportStateId: "client-1",
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if len(states) != 1 || states[0].Attributes["client_id"] != "client-1" {
+						return fmt.Errorf("unexpected import result: %v", states)
+					}
+					if v, ok := states[0].Attributes["ownership_details.%"]; ok && v != "0" {
+						return fmt.Errorf("ownership_details must be null after import, got %q", v)
+					}
+					return nil
+				},
+			},
+			{
+				// Refresh + plan: in-place update that sets the configured ownership details again.
+				Config: cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("cidaas_app_configuration.test", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: func(*terraform.State) error {
+					if got := m.field("client-1", "owner_ship_details", "company_name"); got != "Co" {
+						return fmt.Errorf("owner_ship_details.company_name = %v after apply, want Co", got)
+					}
+					return nil
+				},
 			},
 		},
 	})

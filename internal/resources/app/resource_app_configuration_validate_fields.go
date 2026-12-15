@@ -15,11 +15,9 @@ import (
 
 // Plan-time mirror of the app-srv rules for the settings added in #2610 (app-model
 // ClientAuthConfig.Validate, cibavalidation.Validate and the rule registry entries marked
-// runtime_enforced). For most settings a value kept from the app (omitted in HCL, taken from
-// state) is checked too, because app-srv validates the whole app on every PUT. ciba_config is
-// the exception: only configured values are checked so moved/imported public apps with leftover
-// tenant ciba defaults can still plan empty (#2655). Unknown values are skipped; the provider is
-// never stricter than app-srv.
+// runtime_enforced). app-srv validates the whole app on every PUT, so a value kept from the app
+// (attribute omitted in the configuration, taken from state) is checked too. Unknown values
+// (references resolved at apply) are skipped; the provider is never stricter than app-srv.
 
 // effValue is the effective value of an attribute: known (s / b / n set) or unknown.
 type effValue struct {
@@ -159,22 +157,16 @@ func validateClientKeys(r *settingsReader) clientKeys {
 	return clientKeys{method: method, hasURI: hasURI, hasJWKS: hasJWKS, keysKnown: keysKnown}
 }
 
-// objectInConfig reports whether path is present (non-null) in the Terraform configuration.
-func (r *settingsReader) objectInConfig(p path.Path) bool {
+// inConfig reports whether p is set (non-null) in the configuration, as opposed to kept from state.
+func (r *settingsReader) inConfig(p path.Path) bool {
 	var cfg attr.Value
 	r.diags.Append(r.config.GetAttribute(r.ctx, p, &cfg)...)
 	return cfg != nil && !cfg.IsNull()
 }
 
 // validateCiba mirrors cibavalidation.Validate and the CIBA rules of the rule registry.
-// Only runs when ciba_config is in the configuration. Values kept from state (omitted in HCL)
-// are not plan-checked so moved/imported public apps with leftover tenant ciba defaults can still
-// produce an empty plan; app-srv rejects invalid combos on PUT with APP10015.
 func validateCiba(r *settingsReader, ct string, method effValue) {
 	p := path.Root("ciba_config")
-	if !r.objectInConfig(p) {
-		return
-	}
 	mode := r.value(p.AtName("backchannel_token_delivery_mode"))
 	endpoint := r.value(p.AtName("backchannel_client_notification_endpoint"))
 	alg := r.value(p.AtName("backchannel_authentication_request_signing_alg"))
@@ -192,8 +184,15 @@ func validateCiba(r *settingsReader, ct string, method effValue) {
 		addRuleError(diags, p, "ciba_config not allowed for SAML_SP", "SAML_SP apps don't use CIBA; remove `ciba_config`.")
 	}
 	if method.known && method.s == authMethodNone {
-		addRuleError(diags, p, "CIBA requires a confidential client",
-			"Public clients (`token_endpoint_auth_method = \"none\"`) can't use CIBA; use a confidential auth method or remove `ciba_config`.")
+		detail := "Public clients (`token_endpoint_auth_method = \"none\"`) can't use CIBA; use a confidential auth method or remove `ciba_config`."
+		if !r.inConfig(p) {
+			// The value comes from the app (e.g. set earlier through the legacy API or the Admin UI),
+			// typically on an import or a `moved` block from cidaas_app (#2655).
+			detail = "The app in cidaas has a CIBA setting (`ciba_config`) although it is a public client " +
+				"(`token_endpoint_auth_method = \"none\"`), and app-srv rejects every update of such an app. " +
+				"Remove the CIBA setting from the app in the Admin UI, or use a confidential auth method."
+		}
+		addRuleError(diags, p, "CIBA requires a confidential client", detail)
 	}
 	ep := p.AtName("backchannel_client_notification_endpoint")
 	switch {

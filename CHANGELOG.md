@@ -5,20 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- **`cidaas_app_configuration`:** support Terraform `moved` block migration from legacy `cidaas_app` on v4 tenants with Terraform >= 1.8 ([2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). Copies `client_id` and refreshes the full state from `GET /app-srv/apps/{client_id}` without destroying, recreating, or rotating `client_secret`.
-
 ## [4.1.5]
 
 ### Added
 
+- **`cidaas_app_configuration`: migrate from `cidaas_app` with a `moved` block** ([#2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). Needs Terraform 1.8+ and a v4 tenant.
+  - `moved { from = cidaas_app.x  to = cidaas_app_configuration.x }` hands the app over without `terraform state rm` / `terraform import`. Only `client_id` is carried over; the rest, including `client_secret`, `hosted_pages_layout_id` and `user_setup_id`, is read from app-srv. When the configuration matches the app, the plan is empty, and the app is never deleted, created again or rotated.
+  - If the app doesn't exist in app-srv (deleted, or the provider points at another tenant), the plan after the move fails with `App moved from cidaas_app not found` instead of creating a new app. Resources that were not moved keep the current behaviour (an app deleted outside Terraform is created again).
+  - See "Migrate with a `moved` block" in the v3 to v4 migration guide and `examples/resources/cidaas_app_configuration/moved_from_app.tf`.
 - **`cidaas_webhook.name`:** display name of the webhook, shown in the Admin UI instead of the URL ([GitHub #31](https://github.com/cidaas/terraform-provider-cidaas/issues/31)). Needs webhook-srv v1.14.0 or later.
   - Optional + Computed: when omitted, the name stored on the webhook (e.g. set in the Admin UI) is kept and read into state. webhook-srv can't remove a name, so removing the attribute keeps the current name.
   - Plan-time checks matching webhook-srv: at most 100 characters (bytes), no leading or trailing whitespace (webhook-srv trims it), and none of `` / | < > * ` ´ ' # , ; ! ? \ $ { } + ``.
   - On webhook-srv versions before v1.14.0 the name is dropped. A configured name then fails with a clear error instead of "Provider produced inconsistent result after apply", and a webhook created in that apply is deleted again. Webhooks without a name work as before.
+
+### Fixed
+
+- **`cidaas_app_configuration.client_secret` is the app's current secret** ([#2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). It now follows app-srv's rule: the newest secret that hasn't expired (by `client_secret_issued_at`), instead of the last entry of `client_secrets`. Before, an app could show an expired secret, or the legacy secret that the v1 to v3 migration appended with an older issue date. This is the same value `cidaas_app` shows, so a `moved` block keeps it. Apps with one secret, or with a normal rotation, are unchanged; for the others the next refresh shows the correct secret. `client_secrets` is unchanged.
+- **`cidaas_app_configuration`: apps without ownership details can be read and imported.** An app without `owner_ship_details` in app-srv (e.g. created outside Terraform) made refresh and `terraform import` fail with a "Value Conversion Error" on `ownership_details`. `ownership_details` is now null in state; it is required in the configuration, so the next plan shows an in-place update that sets it.
+- **`cidaas_registration_field`: `field_definition.regexes` composes a much smaller regex.** The AND-merged `regex` for length, contains and charset rules no longer lists every combination of total length and letter position. Matching is unchanged. The composed `regex` is now shorter, so an existing configuration using `regexes` shows a change on `field_definition.regex` in the next plan. Apply it once to update the stored value.
 
 ## [4.1.4]
 

@@ -395,3 +395,22 @@ func TestFillUnknownFromApp(t *testing.T) {
 		t.Fatalf("plan after fill: %+v", plan)
 	}
 }
+
+// TestFlattenWithoutOwnershipDetails: an app without owner_ship_details (e.g. created outside
+// Terraform) flattens to a typed null, so the state can be set (Read / import work).
+func TestFlattenWithoutOwnershipDetails(t *testing.T) {
+	cfg, diags := flattenAppConfiguration(client.AppConfigurationModel{
+		ClientID: "app-1", ClientName: "No Owner", ClientType: "NON_INTERACTIVE",
+	})
+	if diags.HasError() {
+		t.Fatalf("flatten: %v", diags)
+	}
+	if !cfg.OwnershipDetails.IsNull() {
+		t.Fatalf("ownership_details = %v, want null", cfg.OwnershipDetails)
+	}
+	// An untyped empty object is also "null", but has no attribute types and can't be set in state.
+	got := cfg.OwnershipDetails.AttributeTypes(context.Background())
+	if len(got) != len(ownershipDetailsAttrTypes()) {
+		t.Fatalf("ownership_details must be a typed null, attribute types = %v", got)
+	}
+}

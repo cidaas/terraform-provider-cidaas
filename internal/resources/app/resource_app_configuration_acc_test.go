@@ -621,7 +621,18 @@ func TestAccAppConfiguration_MoveFromLegacyApp_MissingApp(t *testing.T) {
 					}
 				},
 				Config:      testAccAppConfigurationMovedFromLegacyConfig(name),
-				ExpectError: regexp.MustCompile(`App configuration not found`),
+				ExpectError: regexp.MustCompile(`App moved from cidaas_app not found`),
+			},
+			{
+				// Cleanup: the app is gone, so drop the leftover cidaas_app from state without an API call.
+				Config: acctest.ProviderConfig() + `
+removed {
+  from = cidaas_app.test
+  lifecycle {
+    destroy = false
+  }
+}
+`,
 			},
 		},
 	})
@@ -753,6 +764,212 @@ moved {
 					},
 				},
 				Check: resource.TestCheckResourceAttr(resourceName, "client_secret", secret),
+			},
+		},
+	})
+}
+
+// TestAccAppConfiguration_MoveFromLegacyApp_References covers ticket task 3 and Yael's plan: the moved
+// cidaas_app_configuration references a cidaas_hosted_page_layout and a cidaas_user_setup. Read
+// loads their IDs from app-srv, Terraform Core resolves the references, and the plan is empty.
+// client_id and client_secret stay the same, and a later change is an in-place update.
+func TestAccAppConfiguration_MoveFromLegacyApp_References(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	suffix := acctest.RandString(8)
+	name := "tf-move-ref-" + suffix
+	legacyName := "cidaas_app.test"
+	resourceName := "cidaas_app_configuration.test"
+	var clientID, secret, layoutID, userSetupID string
+
+	deps := fmt.Sprintf(`
+resource "cidaas_hosted_page" "grp" {
+  hosted_page_group_name = "tf-move-hp-%[1]s"
+  default_locale         = "en"
+  hosted_pages = [
+    {
+      hosted_page_id = "login"
+      locale         = "en"
+      url            = "%[2]s/login-%[1]s"
+    }
+  ]
+}
+
+resource "cidaas_theme" "css" {
+  filename    = "tf-move-%[1]s.css"
+  css_content = "body { background-color: #ffffff; }"
+}
+
+resource "cidaas_hosted_page_layout" "layout" {
+  description = "tf-move-layout-%[1]s"
+  layout = {
+    hosted_page_group = cidaas_hosted_page.grp.hosted_page_group_name
+    theme             = cidaas_theme.css.filename
+    primary_color     = "#123456"
+    accent_color      = "#abcdef"
+    content_align     = "CENTER"
+    media_type        = "IMAGE"
+  }
+  resources = {
+    "default-hosted-pages-webapp" = {
+      translation_set = "default"
+      theme           = cidaas_theme.css.filename
+    }
+  }
+}
+
+resource "cidaas_user_setup" "setup" {
+  name = "tf-move-us-%[1]s"
+  user_setup = {
+    allowed_fields  = ["email", "given_name"]
+    required_fields = ["email"]
+  }
+}
+`, suffix, acctest.BaseURL())
+
+	legacy := acctest.ProviderConfig() + deps + fmt.Sprintf(`
+resource "cidaas_app" "test" {
+  client_name                = %q
+  client_type                = "REGULAR_WEB"
+  company_name               = "Terraform Acc Test Corp"
+  company_address            = "1 Test Way"
+  company_website            = "https://example.com"
+  redirect_uris              = ["https://example.com/callback"]
+  allowed_logout_urls        = ["https://example.com"]
+  allowed_scopes             = ["openid"]
+  response_types             = ["code"]
+  grant_types                = ["authorization_code", "refresh_token"]
+  token_endpoint_auth_method = "client_secret_post"
+}
+`, name)
+
+	moved := func(clientName string) string {
+		return acctest.ProviderConfig() + deps + fmt.Sprintf(`
+resource "cidaas_app_configuration" "test" {
+  client_name = %q
+  client_type = "REGULAR_WEB"
+
+  grant_types    = ["authorization_code", "refresh_token"]
+  response_types = ["code"]
+
+  hosted_pages_layout_id = cidaas_hosted_page_layout.layout.id
+  user_setup_id          = cidaas_user_setup.setup.id
+
+  client_auth_config = {
+    token_endpoint_auth_method = "client_secret_post"
+  }
+  redirect_uris = {
+    redirect_uris       = ["https://example.com/callback"]
+    allowed_logout_urls = ["https://example.com"]
+  }
+  ownership_details = {
+    company_name    = "Terraform Acc Test Corp"
+    company_address = "1 Test Way"
+    company_website = "https://example.com"
+  }
+  scopes = {
+    allowed_scopes = ["openid"]
+  }
+}
+
+moved {
+  from = cidaas_app.test
+  to   = cidaas_app_configuration.test
+}
+`, clientName)
+	}
+
+	capture := func(name, key string, dst *string) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			rs, ok := s.RootModule().Resources[name]
+			if !ok {
+				return fmt.Errorf("resource %s not found", name)
+			}
+			*dst = rs.Primary.Attributes[key]
+			if *dst == "" {
+				return fmt.Errorf("%s.%s is empty", name, key)
+			}
+			return nil
+		}
+	}
+	unchanged := func(key string, want *string) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			rs, ok := s.RootModule().Resources[resourceName]
+			if !ok {
+				return fmt.Errorf("resource %s not found after move", resourceName)
+			}
+			if got := rs.Primary.Attributes[key]; got != *want {
+				return fmt.Errorf("%s changed by the move: got %q want %q", key, got, *want)
+			}
+			return nil
+		}
+	}
+	noReplace := []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_8_0),
+		},
+		CheckDestroy: testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: legacy,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					capture(legacyName, "client_id", &clientID),
+					capture(legacyName, "client_secret", &secret),
+					capture("cidaas_hosted_page_layout.layout", "id", &layoutID),
+					capture("cidaas_user_setup.setup", "id", &userSetupID),
+				),
+			},
+			{
+				// The app uses this layout and user setup (as assigned in the Admin UI).
+				PreConfig: func() {
+					ctx := context.Background()
+					c, err := accClient(ctx)
+					if err != nil {
+						t.Fatalf("acc client: %v", err)
+					}
+					app, err := c.AppConfiguration.Get(ctx, clientID)
+					if err != nil {
+						t.Fatalf("get app %s: %v", clientID, err)
+					}
+					app.Data.HostedPagesLayoutID = layoutID
+					app.Data.UserSetupID = userSetupID
+					if _, err := c.AppConfiguration.Update(ctx, clientID, app.Data); err != nil {
+						t.Fatalf("assign layout/user setup to app %s: %v", clientID, err)
+					}
+				},
+				Config: moved(name),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					unchanged("client_id", &clientID),
+					unchanged("client_secret", &secret),
+					resource.TestCheckResourceAttrPair(resourceName, "hosted_pages_layout_id", "cidaas_hosted_page_layout.layout", "id"),
+					resource.TestCheckResourceAttrPair(resourceName, "user_setup_id", "cidaas_user_setup.setup", "id"),
+				),
+			},
+			{
+				// A real change after the move updates the same app in place.
+				Config:           moved(name + "-renamed"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: noReplace},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					unchanged("client_id", &clientID),
+					unchanged("client_secret", &secret),
+					resource.TestCheckResourceAttr(resourceName, "client_name", name+"-renamed"),
+				),
 			},
 		},
 	})
