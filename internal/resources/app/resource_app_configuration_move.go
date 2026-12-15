@@ -8,6 +8,14 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 )
 
+const (
+	providerName           = "cidaas"
+	providerNamespace      = "cidaas"
+	inProcessTestNamespace = "hashicorp"
+	legacyAppResourceType  = "cidaas_app"
+	clientIDAttr           = "client_id"
+)
+
 // MoveState registers the state mover from legacy cidaas_app to cidaas_app_configuration.
 func (r *appConfigurationResource) MoveState(_ context.Context) []resource.StateMover {
 	return []resource.StateMover{
@@ -28,11 +36,11 @@ func isCidaasProviderAddress(addr string) bool {
 		return false
 	}
 	name, ns := parts[len(parts)-1], parts[len(parts)-2]
-	return name == "cidaas" && (ns == "cidaas" || ns == "hashicorp")
+	return name == providerName && (ns == providerNamespace || ns == inProcessTestNamespace)
 }
 
 func (r *appConfigurationResource) moveFromLegacyApp(ctx context.Context, req resource.MoveStateRequest, resp *resource.MoveStateResponse) {
-	if req.SourceTypeName != "cidaas_app" {
+	if req.SourceTypeName != legacyAppResourceType {
 		return
 	}
 	if !isCidaasProviderAddress(req.SourceProviderAddress) {
@@ -56,5 +64,5 @@ func (r *appConfigurationResource) moveFromLegacyApp(ctx context.Context, req re
 
 	// Copy client_id only. MoveResourceState runs without resource Configure(), so no API client
 	// is available here. Read() verifies the app exists and errors on 404/403 instead of planning a create.
-	resp.Diagnostics.Append(resp.TargetState.SetAttribute(ctx, path.Root("client_id"), clientID)...)
+	resp.Diagnostics.Append(resp.TargetState.SetAttribute(ctx, path.Root(clientIDAttr), clientID)...)
 }
