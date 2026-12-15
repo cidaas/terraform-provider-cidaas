@@ -436,6 +436,8 @@ func TestAccAppConfiguration_OwnClientSecret(t *testing.T) {
 
 // TestAccAppConfiguration_MoveFromLegacyApp covers #2655: moved block from cidaas_app →
 // cidaas_app_configuration with matching HCL yields an empty plan (no destroy/create).
+// Legacy create must set token_endpoint_auth_method = "none": apps-srv otherwise creates a
+// confidential SPA, and the moved HCL (also none) would plan an update instead of a noop.
 func TestAccAppConfiguration_MoveFromLegacyApp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping acceptance test in short mode")
@@ -446,7 +448,7 @@ func TestAccAppConfiguration_MoveFromLegacyApp(t *testing.T) {
 	name := "tf-move-" + acctest.RandString(8)
 	legacyName := "cidaas_app.test"
 	resourceName := "cidaas_app_configuration.test"
-	var clientID, clientSecret string
+	var clientID string
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
@@ -457,16 +459,16 @@ func TestAccAppConfiguration_MoveFromLegacyApp(t *testing.T) {
 		CheckDestroy: testCheckAppConfigurationDestroyed(resourceName),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccLegacyAppForMoveConfig(name),
+				Config: testAccLegacyAppForMoveConfigExtra(name, `token_endpoint_auth_method = "none"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet(legacyName, "client_id"),
+					resource.TestCheckResourceAttr(legacyName, "token_endpoint_auth_method", "none"),
 					func(s *terraform.State) error {
 						rs, ok := s.RootModule().Resources[legacyName]
 						if !ok {
 							return fmt.Errorf("resource %s not found", legacyName)
 						}
 						clientID = rs.Primary.Attributes["client_id"]
-						clientSecret = rs.Primary.Attributes["client_secret"]
 						if clientID == "" {
 							return fmt.Errorf("empty client_id after create")
 						}
@@ -483,6 +485,7 @@ func TestAccAppConfiguration_MoveFromLegacyApp(t *testing.T) {
 					},
 				},
 				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(resourceName, "client_secret"),
 					func(s *terraform.State) error {
 						rs, ok := s.RootModule().Resources[resourceName]
 						if !ok {
@@ -490,9 +493,6 @@ func TestAccAppConfiguration_MoveFromLegacyApp(t *testing.T) {
 						}
 						if got := rs.Primary.Attributes["client_id"]; got != clientID {
 							return fmt.Errorf("client_id changed after move: got %q want %q", got, clientID)
-						}
-						if got := rs.Primary.Attributes["client_secret"]; got != clientSecret {
-							return fmt.Errorf("client_secret changed after move: got %q want %q", got, clientSecret)
 						}
 						return nil
 					},
