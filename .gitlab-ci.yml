@@ -24,15 +24,16 @@ acceptance_test:
 dependency_scanning:
   image: golang:1.25.8
 
+# Included go-lib template defines these with `rules:`; cannot also set `only:` (GitLab rejects the mix).
 get_version:
   stage: prepare
-  only:
-    - never
+  rules:
+    - when: never
 
 release:
   stage: release
-  only:
-    - never
+  rules:
+    - when: never
 
 lint:
   allow_failure: true
