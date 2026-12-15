@@ -231,6 +231,13 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		_ = json.Unmarshal(raw, &body)
 	}
 	validate := func(app map[string]any) bool {
+		// app-srv rule oauth.public_client.ciba_config.must_be_empty (runtime enforced on create
+		// and on every update): any CIBA setting on a public client fails.
+		if ciba, _ := app["ciba_config"].(map[string]any); len(ciba) > 0 && authMethod(app) == "none" {
+			fail(http.StatusBadRequest, "public clients cannot authenticate at the backchannel authentication endpoint; "+
+				"CIBA requires a confidential client - set a token_endpoint_auth_method or remove ciba_config")
+			return false
+		}
 		if payload, _ := app["additional_access_token_payload"].([]any); len(payload) > 0 {
 			if ct := app["client_type"]; ct == "SAML_SP" {
 				fail(http.StatusBadRequest, "additional_access_token_payload is not allowed for client_type "+ct.(string))

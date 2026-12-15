@@ -414,3 +414,28 @@ func TestFlattenWithoutOwnershipDetails(t *testing.T) {
 		t.Fatalf("ownership_details must be a typed null, attribute types = %v", got)
 	}
 }
+
+// TestFlattenHidesCibaForPublicClient: a public client can't have CIBA in app-srv; a stored value is
+// the legacy default and is not shown. Confidential clients keep it (#2655).
+func TestFlattenHidesCibaForPublicClient(t *testing.T) {
+	poll := &client.CibaConfig{BackchannelTokenDeliveryMode: "poll"}
+	for _, tc := range []struct {
+		method   string
+		wantNull bool
+	}{{"none", true}, {"client_secret_post", false}} {
+		cfg, diags := flattenAppConfiguration(client.AppConfigurationModel{
+			ClientID: "c1", ClientName: "n", ClientType: "SINGLE_PAGE",
+			ClientAuthConfig: &client.AuthConfig{TokenEndpointAuthMethod: tc.method},
+			CibaConfig:       poll,
+		})
+		if diags.HasError() {
+			t.Fatalf("%s: flatten: %v", tc.method, diags)
+		}
+		if cfg.CibaConfig.IsNull() != tc.wantNull {
+			t.Fatalf("%s: ciba_config null = %v, want %v", tc.method, cfg.CibaConfig.IsNull(), tc.wantNull)
+		}
+		if len(cfg.CibaConfig.AttributeTypes(context.Background())) == 0 {
+			t.Fatalf("%s: ciba_config must be typed", tc.method)
+		}
+	}
+}

@@ -243,7 +243,7 @@ Only `client_id` is carried over from the `cidaas_app` state. Terraform then rea
 - Legacy-only attributes (for example `client_secret_wo`, the group fields) must be removed from the configuration; see the mapping table.
 - **The app must exist.** If cidaas has no app with that `client_id` (deleted, or the provider points at another tenant), the plan fails with `App moved from cidaas_app not found` instead of creating a new app. Check `base_url` and the app, or remove the `moved` block.
 - Any later difference between the configuration and the app is an **in-place update** of the same app, never a replacement.
-- **CIBA on a public client.** If the app is a public client (`token_endpoint_auth_method = "none"`) but still has a CIBA setting (`ciba_config`, set earlier through the legacy API or the Admin UI), the plan fails with `CIBA requires a confidential client`. app-srv rejects every update of such an app. Remove the CIBA setting from the app in the Admin UI (or use a confidential auth method), then run the plan again.
+- **CIBA on public clients.** cidaas gives every app created through the legacy API the CIBA setting `backchannel_token_delivery_mode = "poll"`, also public clients (`token_endpoint_auth_method = "none"`), although CIBA needs a confidential client. `cidaas_app_configuration` doesn't show this leftover for a public client, and the next update removes it from the app. Nothing to do in the configuration.
 
 **Rollback**
 

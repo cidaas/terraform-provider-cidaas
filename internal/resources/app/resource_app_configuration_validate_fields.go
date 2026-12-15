@@ -157,13 +157,6 @@ func validateClientKeys(r *settingsReader) clientKeys {
 	return clientKeys{method: method, hasURI: hasURI, hasJWKS: hasJWKS, keysKnown: keysKnown}
 }
 
-// inConfig reports whether p is set (non-null) in the configuration, as opposed to kept from state.
-func (r *settingsReader) inConfig(p path.Path) bool {
-	var cfg attr.Value
-	r.diags.Append(r.config.GetAttribute(r.ctx, p, &cfg)...)
-	return cfg != nil && !cfg.IsNull()
-}
-
 // validateCiba mirrors cibavalidation.Validate and the CIBA rules of the rule registry.
 func validateCiba(r *settingsReader, ct string, method effValue) {
 	p := path.Root("ciba_config")
@@ -184,15 +177,8 @@ func validateCiba(r *settingsReader, ct string, method effValue) {
 		addRuleError(diags, p, "ciba_config not allowed for SAML_SP", "SAML_SP apps don't use CIBA; remove `ciba_config`.")
 	}
 	if method.known && method.s == authMethodNone {
-		detail := "Public clients (`token_endpoint_auth_method = \"none\"`) can't use CIBA; use a confidential auth method or remove `ciba_config`."
-		if !r.inConfig(p) {
-			// The value comes from the app (e.g. set earlier through the legacy API or the Admin UI),
-			// typically on an import or a `moved` block from cidaas_app (#2655).
-			detail = "The app in cidaas has a CIBA setting (`ciba_config`) although it is a public client " +
-				"(`token_endpoint_auth_method = \"none\"`), and app-srv rejects every update of such an app. " +
-				"Remove the CIBA setting from the app in the Admin UI, or use a confidential auth method."
-		}
-		addRuleError(diags, p, "CIBA requires a confidential client", detail)
+		addRuleError(diags, p, "CIBA requires a confidential client",
+			"Public clients (`token_endpoint_auth_method = \"none\"`) can't use CIBA; use a confidential auth method or remove `ciba_config`.")
 	}
 	ep := p.AtName("backchannel_client_notification_endpoint")
 	switch {

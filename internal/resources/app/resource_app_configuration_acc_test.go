@@ -672,6 +672,39 @@ func TestAccAppConfiguration_MoveFromLegacyApp_PublicClient(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "client_auth_config.token_endpoint_auth_method", "none"),
 					resource.TestCheckNoResourceAttr(resourceName, "client_secret"),
+					// The legacy API gave the app backchannel_token_delivery_mode poll; not shown for a public client.
+					resource.TestCheckNoResourceAttr(resourceName, "ciba_config.backchannel_token_delivery_mode"),
+				),
+			},
+			{
+				// First real change after the move: app-srv rejects a public client with any CIBA
+				// setting, so this only works because the update removes the legacy default.
+				Config: testAccAppConfigurationMovedFromLegacyConfig(name + "-renamed"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "client_name", name+"-renamed"),
+					func(s *terraform.State) error {
+						rs, ok := s.RootModule().Resources[resourceName]
+						if !ok {
+							return fmt.Errorf("resource %s not found", resourceName)
+						}
+						c, err := accClient(context.Background())
+						if err != nil {
+							return err
+						}
+						app, err := c.AppConfiguration.Get(context.Background(), rs.Primary.Attributes["client_id"])
+						if err != nil {
+							return err
+						}
+						if app.Data.CibaConfig != nil && app.Data.CibaConfig.BackchannelTokenDeliveryMode != "" {
+							return fmt.Errorf("the update must remove the legacy CIBA default, app has %+v", *app.Data.CibaConfig)
+						}
+						return nil
+					},
 				),
 			},
 		},

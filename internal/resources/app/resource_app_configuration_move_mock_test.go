@@ -89,6 +89,9 @@ func legacyToV3(id string, l map[string]any) map[string]any {
 		"signing_key_config": map[string]any{"active_kid": "kid-1"},
 		// app-model appOwnerToBasetype: every legacy app that isn't an admin app is owner "client".
 		"owner": "client",
+		// app-model appv1.NewAppAccessor gives every legacy app this CIBA default, public clients
+		// included (app-srv app_handler.go builds legacy creates from it).
+		"ciba_config": map[string]any{"backchannel_token_delivery_mode": "poll"},
 	}
 	redirects := map[string]any{}
 	for _, k := range []string{"redirect_uris", "allowed_logout_urls"} {
@@ -481,14 +484,72 @@ resource "terraform_data" "layout" {
 	})
 }
 
-// TestAppConfigurationMock_MoveFromLegacyApp_PublicClientWithStoredCIBA: no app-srv default adds
-// CIBA, but the legacy API only checks the mode/endpoint pair, so a public SPA can carry a CIBA
-// setting set earlier. app-srv rejects every v3 update of such an app
-// (oauth.public_client.ciba_config.must_be_empty), so the plan fails with an error that names the
-// cause and the fix, and nothing is created.
-func TestAppConfigurationMock_MoveFromLegacyApp_PublicClientWithStoredCIBA(t *testing.T) {
+// TestAppConfigurationMock_MoveFromLegacyApp_PublicClientLegacyCIBA: the legacy API gives every app
+// backchannel_token_delivery_mode poll (app-model appv1.NewAppAccessor), public SPAs included, and
+// app-srv rejects any CIBA setting on a public client on every v3 update. The move gives an empty
+// plan (the leftover isn't shown), and the first later update succeeds and removes it.
+func TestAppConfigurationMock_MoveFromLegacyApp_PublicClientLegacyCIBA(t *testing.T) {
 	m, server := newMockAppConfigurationAPI(t)
 	var clientID string
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		TerraformVersionChecks:   moveVersionChecks,
+		Steps: []resource.TestStep{
+			{
+				Config: legacyAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					captureAttr("cidaas_app.test", "client_id", &clientID),
+					func(*terraform.State) error {
+						if got := m.field(clientID, "ciba_config", "backchannel_token_delivery_mode"); got != "poll" {
+							return fmt.Errorf("mock must give the legacy app the CIBA default like app-srv, got %v", got)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config:           movedAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+				ConfigPlanChecks: movedEmptyPlan,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("cidaas_app_configuration.test", "ciba_config.backchannel_token_delivery_mode"),
+					noNewApp(m),
+				),
+			},
+			{
+				// The first real change: app-srv would reject the PUT if the leftover were sent back.
+				Config: strings.Replace(movedAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+					`client_name    = "moved-app"`, `client_name    = "renamed-app"`, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("cidaas_app_configuration.test", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: func(*terraform.State) error {
+					if got := m.field(clientID, "client_name"); got != "renamed-app" {
+						return fmt.Errorf("client_name = %v, want renamed-app", got)
+					}
+					if got := m.field(clientID, "ciba_config"); got != nil {
+						return fmt.Errorf("the update must remove the leftover CIBA default, app has %v", got)
+					}
+					if put := m.lastPut(); put["ciba_config"] != nil {
+						return fmt.Errorf("PUT must not send ciba_config for a public client, sent %v", put["ciba_config"])
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_MoveFromLegacyApp_PublicToConfidential: a moved public SPA (leftover CIBA
+// default not shown) switched to a confidential auth method: the leftover is removed, so the result
+// matches the plan, and a secret is generated.
+func TestAppConfigurationMock_MoveFromLegacyApp_PublicToConfidential(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	var clientID string
+	confidential := strings.Replace(movedAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+		`client_auth_config = { token_endpoint_auth_method = "none" }`,
+		`client_auth_config = { token_endpoint_auth_method = "client_secret_post" }`, 1)
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
 		TerraformVersionChecks:   moveVersionChecks,
@@ -498,22 +559,22 @@ func TestAppConfigurationMock_MoveFromLegacyApp_PublicClientWithStoredCIBA(t *te
 				Check:  captureAttr("cidaas_app.test", "client_id", &clientID),
 			},
 			{
-				PreConfig: func() {
-					m.setField(clientID, []string{"ciba_config"}, map[string]any{"backchannel_token_delivery_mode": "poll"})
-				},
-				Config:      movedAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
-				ExpectError: regexp.MustCompile(`(?s)CIBA requires a confidential client.*Remove the CIBA setting from the\s+app in the Admin UI`),
+				Config:           movedAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+				ConfigPlanChecks: movedEmptyPlan,
 			},
 			{
-				Config: fmt.Sprintf(mockProviderBlock, server.URL) + `
-removed {
-  from = cidaas_app.test
-  lifecycle {
-    destroy = false
-  }
-}
-`,
-				Check: noNewApp(m),
+				Config: confidential,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("cidaas_app_configuration.test", "client_auth_config.token_endpoint_auth_method", "client_secret_post"),
+					resource.TestCheckResourceAttrSet("cidaas_app_configuration.test", "client_secret"),
+					resource.TestCheckNoResourceAttr("cidaas_app_configuration.test", "ciba_config.backchannel_token_delivery_mode"),
+					func(*terraform.State) error {
+						if got := m.field(clientID, "ciba_config"); got != nil {
+							return fmt.Errorf("leftover CIBA default must be removed, app has %v", got)
+						}
+						return nil
+					},
+				),
 			},
 		},
 	})

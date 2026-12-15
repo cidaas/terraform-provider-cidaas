@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Cidaas/terraform-provider-cidaas/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -392,7 +393,11 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(validatePlannedSettings(ctx, req.Config, req.Plan, req.State.Raw.IsNull())...)
+	resp.Diagnostics.Append(planNoCibaForPublicClient(ctx, req.Config, &resp.Plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(validatePlannedSettings(ctx, req.Config, resp.Plan, req.State.Raw.IsNull())...)
 	if req.State.Raw.IsNull() {
 		resp.Diagnostics.Append(requiredOnCreate(in)...)
 		return
@@ -409,4 +414,24 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 func isAbsoluteURL(v string) bool {
 	u, err := url.Parse(v)
 	return err == nil && u.Scheme != "" && u.Host != ""
+}
+
+// planNoCibaForPublicClient plans ciba_config as null for a public client (token_endpoint_auth_method
+// none) when the configuration doesn't set it. app-srv never allows CIBA on a public client, so a
+// value kept from state can only be the legacy default (poll) that the update removes
+// (client.dropLeftoverCiba). A configured ciba_config is left to the plan validation, which rejects it.
+func planNoCibaForPublicClient(ctx context.Context, config tfsdk.Config, plan *tfsdk.Plan) diag.Diagnostics {
+	var diags diag.Diagnostics
+	var method types.String
+	diags.Append(plan.GetAttribute(ctx, authMethodPath, &method)...)
+	if diags.HasError() || method.IsUnknown() || method.ValueString() != client.AuthMethodNone {
+		return diags
+	}
+	var configured types.Object
+	diags.Append(config.GetAttribute(ctx, path.Root("ciba_config"), &configured)...)
+	if diags.HasError() || !configured.IsNull() {
+		return diags
+	}
+	diags.Append(plan.SetAttribute(ctx, path.Root("ciba_config"), types.ObjectNull(specAttrTypes(cibaConfigSpec)))...)
+	return diags
 }
