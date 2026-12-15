@@ -26,13 +26,13 @@ dependency_scanning:
 
 get_version:
   stage: prepare
-  only:
-    - never
+  rules:
+    - when: never
 
 release:
   stage: release
-  only:
-    - never
+  rules:
+    - when: never
 
 lint:
   allow_failure: true
