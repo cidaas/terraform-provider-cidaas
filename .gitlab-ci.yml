@@ -9,7 +9,7 @@ stages:
 
 # Acceptance test
 acceptance_test:
-  image: golang:1.25.8
+  image: golang:1.27.5
   stage: test
   before_script:
     - echo "machine gitlab.widas.de login $GITLAB_LOGIN password $GITLAB_TOKEN" > ~/.netrc
@@ -22,7 +22,7 @@ acceptance_test:
       - coverage.html
 
 dependency_scanning:
-  image: golang:1.25.8
+  image: golang:1.27.5
 
 # Disable template jobs. Keyword must match the included go-lib.yml job:
 # get_version uses `rules:` there; release still uses `only:`. Mixing both on one job fails CI lint.
