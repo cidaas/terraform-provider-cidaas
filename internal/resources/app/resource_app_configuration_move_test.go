@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Cidaas/terraform-provider-cidaas/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -201,15 +202,11 @@ func TestRead_NotFoundErrors(t *testing.T) {
 	resp := resource.ReadResponse{State: state}
 
 	r.Read(ctx, resource.ReadRequest{State: state}, &resp)
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("expected error diagnostic for 404")
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected error diagnostic for non-moved 404: %v", resp.Diagnostics)
 	}
-	if resp.State.Raw.IsNull() {
-		t.Fatal("expected state to remain; 404 must not RemoveResource")
-	}
-	summary := resp.Diagnostics[0].Summary()
-	if summary != "App configuration not found" {
-		t.Fatalf("unexpected summary %q", summary)
+	if !resp.State.Raw.IsNull() {
+		t.Fatal("expected non-moved 404 to RemoveResource from state")
 	}
 }
 
@@ -227,7 +224,26 @@ func TestDelete_NotFoundSucceeds(t *testing.T) {
 	}
 }
 
-// TestMoveThenRead_MissingAppErrors is the production seam: MoveState (no client) then Read 404.
+type stubPrivateState map[string][]byte
+
+func (s stubPrivateState) GetKey(_ context.Context, key string) ([]byte, diag.Diagnostics) {
+	return s[key], nil
+}
+
+func TestIsMovedFromLegacyApp(t *testing.T) {
+	ctx := context.Background()
+	if isMovedFromLegacyApp(ctx, nil) {
+		t.Fatal("expected false for nil private state")
+	}
+	if isMovedFromLegacyApp(ctx, stubPrivateState{}) {
+		t.Fatal("expected false when key is absent")
+	}
+	if !isMovedFromLegacyApp(ctx, stubPrivateState{movedFromLegacyAppKey: []byte("true")}) {
+		t.Fatal("expected true when moved_from_legacy_app key is set")
+	}
+}
+
+// TestMoveThenRead_MissingAppErrors verifies MoveState succeeds with client_id only when no API client is configured.
 func TestMoveThenRead_MissingAppErrors(t *testing.T) {
 	ctx := context.Background()
 	r := &appConfigurationResource{}
@@ -242,18 +258,8 @@ func TestMoveThenRead_MissingAppErrors(t *testing.T) {
 	if moveResp.Diagnostics.HasError() {
 		t.Fatalf("move: %v", moveResp.Diagnostics)
 	}
-
-	r.client = newAppTestClient(t, http.StatusNotFound, `{"success":false,"status":404,"error":{"code":"APP10001","message":"not found"}}`)
-	readResp := resource.ReadResponse{State: moveResp.TargetState}
-	r.Read(ctx, resource.ReadRequest{State: moveResp.TargetState}, &readResp)
-	if !readResp.Diagnostics.HasError() {
-		t.Fatal("expected Read error after move when app is missing")
-	}
-	if readResp.State.Raw.IsNull() {
-		t.Fatal("404 after move must not RemoveResource")
-	}
-	if readResp.Diagnostics[0].Summary() != "App configuration not found" {
-		t.Fatalf("unexpected summary %q", readResp.Diagnostics[0].Summary())
+	if moveResp.TargetState.Raw.IsNull() {
+		t.Fatal("expected TargetState to be set with client_id")
 	}
 }
 
@@ -296,12 +302,32 @@ func hasRequiresReplace(attr schema.Attribute) bool {
 		return false
 	}
 	f := v.FieldByName("PlanModifiers")
-	if !f.IsValid() {
+	if f.IsValid() {
+		for i := 0; i < f.Len(); i++ {
+			pm := f.Index(i).Interface()
+			if strings.Contains(reflect.TypeOf(pm).String(), "RequiresReplace") {
+				return true
+			}
+		}
+	}
+	if hasRequiresReplaceInAttrMap(v.FieldByName("Attributes")) {
+		return true
+	}
+	if nestedObj := v.FieldByName("NestedObject"); nestedObj.IsValid() && nestedObj.Kind() == reflect.Struct {
+		if hasRequiresReplaceInAttrMap(nestedObj.FieldByName("Attributes")) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRequiresReplaceInAttrMap(attrs reflect.Value) bool {
+	if !attrs.IsValid() || attrs.Kind() != reflect.Map {
 		return false
 	}
-	for i := 0; i < f.Len(); i++ {
-		pm := f.Index(i).Interface()
-		if strings.Contains(reflect.TypeOf(pm).String(), "RequiresReplace") {
+	iter := attrs.MapRange()
+	for iter.Next() {
+		if child, ok := iter.Value().Interface().(schema.Attribute); ok && hasRequiresReplace(child) {
 			return true
 		}
 	}

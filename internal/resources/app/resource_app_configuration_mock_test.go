@@ -884,9 +884,9 @@ resource "cidaas_app_configuration" "test" {
 	})
 }
 
-// TestAppConfigurationMock_ReadNotFoundErrorsAfterExternalDelete covers #2655 fail-closed Read:
-// a missing app must error (not RemoveResource → planned create).
-func TestAppConfigurationMock_ReadNotFoundErrorsAfterExternalDelete(t *testing.T) {
+// TestAppConfigurationMock_ReadNotFoundRemovesFromState verifies standard drift recovery:
+// an app deleted outside Terraform is removed from state so Terraform plans a recreate.
+func TestAppConfigurationMock_ReadNotFoundRemovesFromState(t *testing.T) {
 	m, server := newMockAppConfigurationAPI(t)
 	cfg := mockAppConfigurationConfig(server.URL, "NON_INTERACTIVE", `["openid"]`, "")
 
@@ -895,9 +895,10 @@ func TestAppConfigurationMock_ReadNotFoundErrorsAfterExternalDelete(t *testing.T
 		Steps: []resource.TestStep{
 			{Config: cfg},
 			{
-				PreConfig:   func() { m.removeApp("client-1") },
-				Config:      cfg,
-				ExpectError: regexp.MustCompile(`App configuration not found`),
+				PreConfig:          func() { m.removeApp("client-1") },
+				Config:             cfg,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})

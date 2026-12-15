@@ -601,7 +601,10 @@ func TestAccAppConfiguration_MoveFromLegacyApp_MissingApp(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet(legacyName, "client_id"),
 					func(s *terraform.State) error {
-						rs := s.RootModule().Resources[legacyName]
+						rs, ok := s.RootModule().Resources[legacyName]
+						if !ok {
+							return fmt.Errorf("resource %s not found in state", legacyName)
+						}
 						clientID = rs.Primary.Attributes["client_id"]
 						return nil
 					},

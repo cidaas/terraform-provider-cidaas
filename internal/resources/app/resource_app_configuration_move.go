@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"strings"
+	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 )
@@ -14,7 +16,20 @@ const (
 	inProcessTestNamespace = "hashicorp"
 	legacyAppResourceType  = "cidaas_app"
 	clientIDAttr           = "client_id"
+	movedFromLegacyAppKey  = "moved_from_legacy_app"
 )
+
+type privateStateGetter interface {
+	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
+}
+
+func isMovedFromLegacyApp(ctx context.Context, private privateStateGetter) bool {
+	if private == nil {
+		return false
+	}
+	v, _ := private.GetKey(ctx, movedFromLegacyAppKey)
+	return len(v) > 0
+}
 
 // MoveState registers the state mover from legacy cidaas_app to cidaas_app_configuration.
 func (r *appConfigurationResource) MoveState(_ context.Context) []resource.StateMover {
@@ -36,7 +51,7 @@ func isCidaasProviderAddress(addr string) bool {
 		return false
 	}
 	name, ns := parts[len(parts)-1], parts[len(parts)-2]
-	return name == providerName && (ns == providerNamespace || ns == inProcessTestNamespace)
+	return name == providerName && (ns == providerNamespace || (testing.Testing() && ns == inProcessTestNamespace))
 }
 
 func (r *appConfigurationResource) moveFromLegacyApp(ctx context.Context, req resource.MoveStateRequest, resp *resource.MoveStateResponse) {
@@ -62,7 +77,10 @@ func (r *appConfigurationResource) moveFromLegacyApp(ctx context.Context, req re
 		return
 	}
 
-	// Copy client_id only. MoveResourceState runs without resource Configure(), so no API client
-	// is available here. Read() verifies the app exists and errors on 404/403 instead of planning a create.
+	// Copy client_id only and mark private state so Read() errors on 404 instead of removing state.
+	// MoveResourceState runs without resource Configure(), so Read() performs the GET.
+	if resp.TargetPrivate != nil {
+		resp.Diagnostics.Append(resp.TargetPrivate.SetKey(ctx, movedFromLegacyAppKey, []byte("true"))...)
+	}
 	resp.Diagnostics.Append(resp.TargetState.SetAttribute(ctx, path.Root(clientIDAttr), clientID)...)
 }

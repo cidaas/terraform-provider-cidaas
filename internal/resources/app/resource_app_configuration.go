@@ -656,10 +656,14 @@ func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRe
 	res, err := r.client.AppConfiguration.Get(ctx, clientID)
 	if err != nil {
 		if errors.Is(err, client.ErrNotFound) {
-			resp.Diagnostics.AddError(
-				"App configuration not found",
-				fmt.Sprintf("GET /app-srv/apps/%s returned 404. Terraform will not remove this resource from state or plan a create, to avoid duplicating the app. Confirm the client_id exists or remove the resource from configuration.", clientID),
-			)
+			if isMovedFromLegacyApp(ctx, req.Private) {
+				resp.Diagnostics.AddError(
+					"App configuration not found",
+					fmt.Sprintf("GET /app-srv/apps/%s returned 404. Terraform will not remove this resource from state or plan a create, to avoid duplicating the app. Confirm the client_id exists or remove the moved block.", clientID),
+				)
+				return
+			}
+			resp.State.RemoveResource(ctx)
 			return
 		}
 		resp.Diagnostics.AddError("Read app configuration failed", err.Error())
@@ -672,6 +676,9 @@ func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRe
 	}
 	keepEquivalent(&state, &next)
 	resp.Diagnostics.Append(markSettingsRead(ctx, resp.Private)...)
+	if isMovedFromLegacyApp(ctx, req.Private) && resp.Private != nil {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, movedFromLegacyAppKey, nil)...)
+	}
 	keepEmptyIdentityProviders(state.IdentityProviders, &next)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &next)...)
 }
