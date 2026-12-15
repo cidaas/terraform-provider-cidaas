@@ -323,22 +323,44 @@ func buildContainsCharset(charset, need string, minLen, maxLen int, noLeading bo
 	}
 
 	var alts []string
-	for k := minLen; k <= maxLen; k++ {
-		if k == 1 {
+	for i := 0; i < maxLen; i++ {
+		afterMin := minLen - 1 - i
+		if afterMin < 0 {
+			afterMin = 0
+		}
+		afterMax := maxLen - 1 - i
+
+		var tail string
+		switch {
+		case afterMax == 0:
+			tail = ""
+		case afterMin == afterMax && afterMin == 1:
+			tail = a
+		case afterMin == afterMax:
+			tail = fmt.Sprintf("%s{%d}", a, afterMin)
+		default:
+			tail = fmt.Sprintf("%s{%d,%d}", a, afterMin, afterMax)
+		}
+
+		if i == 0 {
 			if needFirstBody == "" {
 				continue
 			}
-			alts = append(alts, "["+needFirstBody+"]")
+			alts = append(alts, "["+needFirstBody+"]"+tail)
 			continue
 		}
-		if needFirstBody != "" {
-			alts = append(alts, fmt.Sprintf("%s%s{%d}", "["+needFirstBody+"]", a, k-1))
+
+		before := i - 1
+		var prefix string
+		switch before {
+		case 0:
+			prefix = first + n
+		case 1:
+			prefix = first + a + n
+		default:
+			prefix = fmt.Sprintf("%s%s{%d}%s", first, a, before, n)
 		}
-		for i := 1; i < k; i++ {
-			before := i - 1
-			after := k - i - 1
-			alts = append(alts, fmt.Sprintf("%s%s{%d}%s%s{%d}", first, a, before, n, a, after))
-		}
+		alts = append(alts, prefix+tail)
 	}
 	if len(alts) == 0 {
 		return "", fmt.Errorf("contains+charset+length merge produced no alternatives")
