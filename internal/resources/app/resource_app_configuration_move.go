@@ -18,11 +18,24 @@ func (r *appConfigurationResource) MoveState(_ context.Context) []resource.State
 	}
 }
 
+// isCidaasProviderAddress reports whether addr is this provider.
+// Published installs use registry.terraform.io/cidaas/cidaas.
+// terraform-plugin-testing ProtoV6 factories use registry.terraform.io/hashicorp/<name>
+// (Terraform's default namespace for in-process providers). Both must move.
+func isCidaasProviderAddress(addr string) bool {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(addr)), "/")
+	if len(parts) < 3 {
+		return false
+	}
+	name, ns := parts[len(parts)-1], parts[len(parts)-2]
+	return name == "cidaas" && (ns == "cidaas" || ns == "hashicorp")
+}
+
 func (r *appConfigurationResource) moveFromLegacyApp(ctx context.Context, req resource.MoveStateRequest, resp *resource.MoveStateResponse) {
 	if req.SourceTypeName != "cidaas_app" {
 		return
 	}
-	if !strings.EqualFold(req.SourceProviderAddress, "registry.terraform.io/cidaas/cidaas") {
+	if !isCidaasProviderAddress(req.SourceProviderAddress) {
 		return
 	}
 

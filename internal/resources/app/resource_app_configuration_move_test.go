@@ -80,37 +80,60 @@ func makeReadState(t *testing.T, r *appConfigurationResource, clientID string) t
 
 func TestMoveFromLegacyApp_Success(t *testing.T) {
 	ctx := context.Background()
-	// Production MoveState runs before Configure(); client is nil.
-	r := &appConfigurationResource{}
-
 	cid := "app-123"
-	req := resource.MoveStateRequest{
-		SourceTypeName:        "cidaas_app",
-		SourceProviderAddress: "REGISTRY.TERRAFORM.IO/CIDAAS/CIDAAS",
-		SourceState:           makeLegacyAppSourceState(t, &cid),
+	// Published Registry address + terraform-plugin-testing default (hashicorp/<name>).
+	for _, provider := range []string{
+		"REGISTRY.TERRAFORM.IO/CIDAAS/CIDAAS",
+		"registry.terraform.io/hashicorp/cidaas",
+	} {
+		t.Run(provider, func(t *testing.T) {
+			r := &appConfigurationResource{}
+			req := resource.MoveStateRequest{
+				SourceTypeName:        "cidaas_app",
+				SourceProviderAddress: provider,
+				SourceState:           makeLegacyAppSourceState(t, &cid),
+			}
+			resp := resource.MoveStateResponse{
+				TargetState: makeEmptyTargetState(t, r),
+			}
+			r.moveFromLegacyApp(ctx, req, &resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+			}
+			var got appConfigurationConfig
+			diags := resp.TargetState.Get(ctx, &got)
+			if diags.HasError() {
+				t.Fatalf("TargetState.Get: %v", diags)
+			}
+			if got.ClientID.ValueString() != "app-123" {
+				t.Fatalf("expected client_id app-123, got %q", got.ClientID.ValueString())
+			}
+			if !got.ClientSecret.IsNull() {
+				t.Fatalf("expected client_secret to remain null, got %v", got.ClientSecret)
+			}
+			if !got.ClientName.IsNull() {
+				t.Fatalf("expected client_name to remain null before Read, got %v", got.ClientName)
+			}
+		})
 	}
-	resp := resource.MoveStateResponse{
-		TargetState: makeEmptyTargetState(t, r),
-	}
+}
 
-	r.moveFromLegacyApp(ctx, req, &resp)
-	if resp.Diagnostics.HasError() {
-		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+func TestIsCidaasProviderAddress(t *testing.T) {
+	cases := []struct {
+		addr string
+		want bool
+	}{
+		{"registry.terraform.io/cidaas/cidaas", true},
+		{"REGISTRY.TERRAFORM.IO/CIDAAS/CIDAAS", true},
+		{"registry.terraform.io/hashicorp/cidaas", true},
+		{"registry.terraform.io/other/cidaas", false},
+		{"cidaas", false},
+		{"", false},
 	}
-
-	var got appConfigurationConfig
-	diags := resp.TargetState.Get(ctx, &got)
-	if diags.HasError() {
-		t.Fatalf("TargetState.Get: %v", diags)
-	}
-	if got.ClientID.ValueString() != "app-123" {
-		t.Fatalf("expected client_id app-123, got %q", got.ClientID.ValueString())
-	}
-	if !got.ClientSecret.IsNull() {
-		t.Fatalf("expected client_secret to remain null, got %v", got.ClientSecret)
-	}
-	if !got.ClientName.IsNull() {
-		t.Fatalf("expected client_name to remain null before Read, got %v", got.ClientName)
+	for _, tc := range cases {
+		if got := isCidaasProviderAddress(tc.addr); got != tc.want {
+			t.Fatalf("isCidaasProviderAddress(%q)=%v want %v", tc.addr, got, tc.want)
+		}
 	}
 }
 
