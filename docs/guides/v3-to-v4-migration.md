@@ -196,6 +196,33 @@ resource "cidaas_app_configuration" "v4_full_app" {
 }
 ```
 
+### Migrating State with `moved` (Terraform >= 1.8)
+
+On v4 tenants (`cidaas_version = "4.x"`) with **Terraform >= 1.8**, you can migrate an existing `cidaas_app` resource to `cidaas_app_configuration` without `terraform state rm` or `terraform import`:
+
+```hcl
+moved {
+  from = cidaas_app.sample
+  to   = cidaas_app_configuration.sample
+}
+
+resource "cidaas_app_configuration" "sample" {
+  # v4 schema matching the existing app
+  # ...
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+```
+
+**Notes & caveats:**
+- **Run `terraform plan` first**: when your v4 HCL matches the existing app, the first plan after adding `moved` should show only the move (`0 to add, 0 to change, 0 to destroy`), never a destroy/create.
+- **Refresh is required**: `MoveState` copies `client_id` and Terraform refreshes the rest of the state from `GET /app-srv/apps/{client_id}`. Do not pass `-refresh=false`.
+- **Client secret**: `client_secret` is not copied by the mover; `Read()` loads the existing secret from `app-srv` without rotating it. If your legacy `cidaas_app` had a custom `client_secret`, drop `client_secret` from the `cidaas_app_configuration` HCL.
+- **Hosted pages**: replace `hosted_page_group` with `hosted_pages_layout_id` (pointing to a `cidaas_hosted_page_layout` ID).
+- **Fallback for Terraform < 1.8**: use `terraform state rm cidaas_app.sample` followed by `terraform import cidaas_app_configuration.sample <client_id>`.
+
 ---
 
 ## Identity Provider Migration (`cidaas_social_provider` / `cidaas_custom_provider` ➔ `cidaas_federation_provider`)

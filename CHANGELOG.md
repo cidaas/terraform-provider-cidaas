@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`cidaas_app_configuration`:** support Terraform `moved` block migration from legacy `cidaas_app` on v4 tenants with Terraform >= 1.8 ([2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). Copies `client_id` and refreshes the full state from `GET /app-srv/apps/{client_id}` without destroying, recreating, or rotating `client_secret`.
+
 ## [4.1.5]
 
 ### Added
