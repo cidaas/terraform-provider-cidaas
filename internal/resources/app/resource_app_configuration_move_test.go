@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"github.com/Cidaas/terraform-provider-cidaas/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
-func newMoveTestClient(t *testing.T, status int, body string) *client.Client {
+func newAppTestClient(t *testing.T, status int, body string) *client.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token-srv/token" {
@@ -66,11 +67,21 @@ func makeEmptyTargetState(t *testing.T, r *appConfigurationResource) tfsdk.State
 	}
 }
 
+func makeReadState(t *testing.T, r *appConfigurationResource, clientID string) tfsdk.State {
+	t.Helper()
+	ctx := context.Background()
+	state := makeEmptyTargetState(t, r)
+	diags := state.SetAttribute(ctx, path.Root("client_id"), clientID)
+	if diags.HasError() {
+		t.Fatalf("state.SetAttribute: %v", diags)
+	}
+	return state
+}
+
 func TestMoveFromLegacyApp_Success(t *testing.T) {
 	ctx := context.Background()
-	r := &appConfigurationResource{
-		client: newMoveTestClient(t, http.StatusOK, `{"success":true,"status":200,"data":{"client_id":"app-123","client_name":"demo"}}`),
-	}
+	// Production MoveState runs before Configure(); client is nil.
+	r := &appConfigurationResource{}
 
 	cid := "app-123"
 	req := resource.MoveStateRequest{
@@ -158,37 +169,41 @@ func TestMoveFromLegacyApp_EmptyClientIDError(t *testing.T) {
 	}
 }
 
-func TestMoveFromLegacyApp_APIErrors(t *testing.T) {
+func TestRead_NotFoundErrors(t *testing.T) {
 	ctx := context.Background()
-	cid := "missing-app"
-
-	cases := []struct {
-		name   string
-		status int
-		body   string
-	}{
-		{name: "404 not found", status: http.StatusNotFound, body: `{"success":false,"status":404,"error":{"code":"APP10001","message":"not found"}}`},
-		{name: "403 APP10023", status: http.StatusForbidden, body: `{"success":false,"status":403,"error":{"code":"APP10023","message":"forbidden"}}`},
+	r := &appConfigurationResource{
+		client: newAppTestClient(t, http.StatusNotFound, `{"success":false,"status":404,"error":{"code":"APP10001","message":"not found"}}`),
 	}
+	state := makeReadState(t, r, "missing-app")
+	resp := resource.ReadResponse{State: state}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &appConfigurationResource{
-				client: newMoveTestClient(t, tc.status, tc.body),
-			}
-			req := resource.MoveStateRequest{
-				SourceTypeName:        "cidaas_app",
-				SourceProviderAddress: "registry.terraform.io/cidaas/cidaas",
-				SourceState:           makeLegacyAppSourceState(t, &cid),
-			}
-			resp := resource.MoveStateResponse{
-				TargetState: makeEmptyTargetState(t, r),
-			}
-			r.moveFromLegacyApp(ctx, req, &resp)
-			if !resp.Diagnostics.HasError() {
-				t.Fatalf("expected error diagnostic for %s", tc.name)
-			}
-		})
+	r.Read(ctx, resource.ReadRequest{State: state}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic for 404")
+	}
+	if resp.State.Raw.IsNull() {
+		t.Fatal("expected state to remain; 404 must not RemoveResource")
+	}
+	summary := resp.Diagnostics[0].Summary()
+	if summary != "App configuration not found" {
+		t.Fatalf("unexpected summary %q", summary)
+	}
+}
+
+func TestRead_ForbiddenErrors(t *testing.T) {
+	ctx := context.Background()
+	r := &appConfigurationResource{
+		client: newAppTestClient(t, http.StatusForbidden, `{"success":false,"status":403,"error":{"code":"APP10023","message":"forbidden"}}`),
+	}
+	state := makeReadState(t, r, "forbidden-app")
+	resp := resource.ReadResponse{State: state}
+
+	r.Read(ctx, resource.ReadRequest{State: state}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic for 403")
+	}
+	if resp.State.Raw.IsNull() {
+		t.Fatal("expected state to remain on 403")
 	}
 }
 

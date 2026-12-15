@@ -639,7 +639,9 @@ func (r *appConfigurationResource) Create(ctx context.Context, req resource.Crea
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-// Read refreshes state via GET /app-srv/apps/{client_id}. Removes from state on 404.
+// Read refreshes state via GET /app-srv/apps/{client_id}.
+// On 404 it errors instead of RemoveResource so a missing app cannot silently become a planned create
+// (including after a moved block from cidaas_app, where MoveState cannot run the GET itself).
 func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	if r.client == nil {
 		resp.Diagnostics.AddError("Provider not configured", "Configure the provider before managing resources.")
@@ -650,10 +652,14 @@ func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	res, err := r.client.AppConfiguration.Get(ctx, state.ClientID.ValueString())
+	clientID := state.ClientID.ValueString()
+	res, err := r.client.AppConfiguration.Get(ctx, clientID)
 	if err != nil {
 		if errors.Is(err, client.ErrNotFound) {
-			resp.State.RemoveResource(ctx)
+			resp.Diagnostics.AddError(
+				"App configuration not found",
+				fmt.Sprintf("GET /app-srv/apps/%s returned 404. Terraform will not remove this resource from state or plan a create, to avoid duplicating the app. Confirm the client_id exists or remove the resource from configuration.", clientID),
+			)
 			return
 		}
 		resp.Diagnostics.AddError("Read app configuration failed", err.Error())

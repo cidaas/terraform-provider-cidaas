@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -42,17 +41,7 @@ func (r *appConfigurationResource) moveFromLegacyApp(ctx context.Context, req re
 		return
 	}
 
-	// Verify the app exists when the provider client is available so a 404/403 does not silently become a create.
-	// Note: Terraform Core may invoke MoveState before Configure(); in that case Read() performs the GET.
-	if r.client != nil {
-		if _, err := r.client.AppConfiguration.Get(ctx, clientID); err != nil {
-			resp.Diagnostics.AddError(
-				"Cannot move cidaas_app state",
-				fmt.Sprintf("Failed to verify app %q via GET /app-srv/apps/%s: %s", clientID, clientID, err.Error()),
-			)
-			return
-		}
-	}
-
+	// Copy client_id only. MoveResourceState runs without resource Configure(), so no API client
+	// is available here. Read() verifies the app exists and errors on 404/403 instead of planning a create.
 	resp.Diagnostics.Append(resp.TargetState.SetAttribute(ctx, path.Root("client_id"), clientID)...)
 }
