@@ -9,7 +9,7 @@ stages:
 
 # Acceptance test
 acceptance_test:
-  image: golang:1.25.8
+  image: golang:1.27.5
   stage: test
   before_script:
     - echo "machine gitlab.widas.de login $GITLAB_LOGIN password $GITLAB_TOKEN" > ~/.netrc
@@ -22,12 +22,12 @@ acceptance_test:
       - coverage.html
 
 dependency_scanning:
-  image: golang:1.25.8
+  image: golang:1.27.5
 
 get_version:
   stage: prepare
-  only:
-    - never
+  rules:
+    - when: never
 
 release:
   stage: release

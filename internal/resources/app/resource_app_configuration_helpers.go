@@ -3,9 +3,11 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -216,5 +218,44 @@ func clientSecretAttrTypes() map[string]attr.Type {
 		"client_secret":            types.StringType,
 		"client_secret_issued_at":  types.StringType,
 		"client_secret_expires_at": types.StringType,
+	}
+}
+
+// uniqueProviderIDsValidator checks that known provider_id values in identity_providers.providers
+// are unique, while allowing unknown entries during plan (e.g. references to providers not yet created).
+type uniqueProviderIDsValidator struct{}
+
+func (uniqueProviderIDsValidator) Description(_ context.Context) string {
+	return "Each provider_id must appear at most once."
+}
+
+func (v uniqueProviderIDsValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (uniqueProviderIDsValidator) ValidateList(_ context.Context, req validator.ListRequest, resp *validator.ListResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	seen := make(map[string]int)
+	for i, elem := range req.ConfigValue.Elements() {
+		obj, ok := elem.(types.Object)
+		if !ok || obj.IsNull() || obj.IsUnknown() {
+			continue
+		}
+		pid, ok := obj.Attributes()["provider_id"].(types.String)
+		if !ok || pid.IsNull() || pid.IsUnknown() {
+			continue
+		}
+		id := pid.ValueString()
+		if prev, dup := seen[id]; dup {
+			resp.Diagnostics.AddAttributeError(
+				req.Path.AtListIndex(i).AtName("provider_id"),
+				"Duplicate provider_id",
+				fmt.Sprintf("provider_id %q is already configured at index %d; each provider_id may appear only once.", id, prev),
+			)
+			continue
+		}
+		seen[id] = i
 	}
 }

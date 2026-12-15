@@ -5,7 +5,6 @@ resource "cidaas_registration_field" "text" {
   internal                                       = true      // Default: false
   required                                       = true      // Default: false
   read_only                                      = true      // Default: false
-  is_group                                       = false     // Default: false
   unique                                         = true      // Default: false
   overwrite_with_null_value_from_social_provider = false     // Default: true
   is_searchable                                  = true      // Default: true

@@ -735,6 +735,24 @@ func (r *RegFieldResource) verifyRegistrationFieldOrder(ctx context.Context, pla
 	return getRes, nil
 }
 
+// keepStoredIsGroup copies the stored is_group into the payload. fieldsetup-srv updates a field with
+// $set of the whole payload (is_group has no omitempty there), so sending false or omitting it would
+// reset a group flag set in the Admin UI or seeded by cidaas (e.g. SYSTEM groups). Create also needs
+// it, because creating an existing SYSTEM field updates it. A field that doesn't exist yet keeps nil.
+func (r *RegFieldResource) keepStoredIsGroup(ctx context.Context, model *cidaas.RegistrationFieldConfig) error {
+	existing, err := r.CidaasClient.RegFields.Get(ctx, model.FieldKey)
+	if err != nil {
+		if util.IsResourceNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if existing != nil {
+		model.IsGroup = existing.Data.IsGroup
+	}
+	return nil
+}
+
 func (r *RegFieldResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan RegFieldConfig
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -745,6 +763,11 @@ func (r *RegFieldResource) Create(ctx context.Context, req resource.CreateReques
 		tflog.Error(ctx, "Failed to prepare registration field model", util.H{
 			"errors": resp.Diagnostics.Errors(),
 		})
+		return
+	}
+
+	if err := r.keepStoredIsGroup(ctx, rfModel); err != nil {
+		resp.Diagnostics.AddError("failed to read registration field before create", util.FormatErrorMessage(err))
 		return
 	}
 
@@ -1120,6 +1143,11 @@ func (r *RegFieldResource) Update(ctx context.Context, req resource.UpdateReques
 		// Upsert must not send order when a dedicated reorder follows; Upsert after
 		// reorder was reverting the PATCH and causing non-empty refresh plans.
 		fieldModel.Order = 0
+	}
+
+	if err := r.keepStoredIsGroup(ctx, fieldModel); err != nil {
+		resp.Diagnostics.AddError("failed to read registration field before update", util.FormatErrorMessage(err))
+		return
 	}
 
 	res, err := r.CidaasClient.RegFields.Upsert(ctx, *fieldModel)

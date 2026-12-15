@@ -435,7 +435,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 						Required:            true,
 						MarkdownDescription: "Providers linked to the app. Each `provider_id` may appear only once. Set `[]` to detach all providers.",
 						Validators: []validator.List{
-							listvalidator.UniqueValues(),
+							uniqueProviderIDsValidator{},
 						},
 						NestedObject: schema.NestedAttributeObject{
 							Attributes: map[string]schema.Attribute{

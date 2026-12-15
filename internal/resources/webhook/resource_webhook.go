@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/Cidaas/terraform-provider-cidaas/helpers/cidaas"
 	"github.com/Cidaas/terraform-provider-cidaas/helpers/util"
@@ -44,6 +45,7 @@ func NewWebhookResource() resource.Resource {
 //nolint:revive
 type WebhookConfig struct {
 	ID               types.String `tfsdk:"id"`
+	Name             types.String `tfsdk:"name"`
 	AuthType         types.String `tfsdk:"auth_type"`
 	URL              types.String `tfsdk:"url"`
 	Events           types.Set    `tfsdk:"events"`
@@ -106,6 +108,22 @@ var webhookSchema = schema.Schema{
 		"id": schema.StringAttribute{
 			Computed:    true,
 			Description: "The unique identifier of the webhook.",
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.UseStateForUnknown(),
+			},
+		},
+		"name": schema.StringAttribute{
+			Optional: true,
+			Computed: true,
+			MarkdownDescription: "Display name of the webhook, shown in the Admin UI instead of the URL. " +
+				"At most " + fmt.Sprint(webhookNameMaxLen) + " characters, no leading or trailing spaces, and none of these characters: " +
+				"`` " + webhookNameIllegalCharsDoc + " ``. Requires webhook-srv v1.14.0 or later. " +
+				"When omitted, the name stored on the webhook (e.g. set in the Admin UI) is kept. " +
+				"webhook-srv can't remove a name, so removing the attribute keeps the current name.",
+			Validators: []validator.String{
+				stringvalidator.LengthBetween(1, webhookNameMaxLen),
+				webhookNameValidator{},
+			},
 			PlanModifiers: []planmodifier.String{
 				stringplanmodifier.UseStateForUnknown(),
 			},
@@ -241,6 +259,17 @@ func (r *WebhookResource) Create(ctx context.Context, req resource.CreateRequest
 		"webhook_id": res.Data.ID,
 	})
 
+	name, nameDiags := resolveWebhookName(plan.Name, res.Data.Name)
+	if nameDiags.HasError() {
+		// Don't leave a webhook behind that Terraform can't manage: the next apply would create it again.
+		if err := r.CidaasClient.Webhook.Delete(ctx, res.Data.ID); err != nil {
+			nameDiags.AddError("failed to delete the webhook created without its name",
+				fmt.Sprintf("Webhook %s was created but could not be deleted again; delete it in the Admin UI: %s", res.Data.ID, util.FormatErrorMessage(err)))
+		}
+		resp.Diagnostics.Append(nameDiags...)
+		return
+	}
+	plan.Name = name
 	plan.ID = util.StringValueOrNull(&res.Data.ID)
 	plan.CreatedAt = util.StringValueOrNull(&res.Data.CreatedTime)
 	plan.UpdatedAt = util.StringValueOrNull(&res.Data.UpdatedTime)
@@ -277,6 +306,7 @@ func (r *WebhookResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 
 	state.ID = util.StringValueOrNull(&res.Data.ID)
+	state.Name = util.StringValueOrNull(&res.Data.Name)
 	state.AuthType = util.StringValueOrNull(&res.Data.AuthType)
 	state.URL = util.StringValueOrNull(&res.Data.URL)
 	state.Disable = util.BoolValueOrNull(&res.Data.Disable)
@@ -344,11 +374,18 @@ func (r *WebhookResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	_, err := r.CidaasClient.Webhook.Upsert(ctx, *wbModel)
+	res, err := r.CidaasClient.Webhook.Upsert(ctx, *wbModel)
 	if err != nil {
 		resp.Diagnostics.AddError("failed to update webhook", util.FormatErrorMessage(err))
 		return
 	}
+
+	name, nameDiags := resolveWebhookName(plan.Name, res.Data.Name)
+	resp.Diagnostics.Append(nameDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	plan.Name = name
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -416,6 +453,7 @@ func (v configVerifier) PlanModifyString(ctx context.Context, req planmodifier.S
 func prepareWebhookModel(ctx context.Context, plan WebhookConfig) (*cidaas.WebhookModel, diag.Diagnostics) {
 	wb := cidaas.WebhookModel{
 		ID:       plan.ID.ValueString(),
+		Name:     plan.Name.ValueString(), // empty when null or unknown: omitted, so webhook-srv keeps the stored name
 		AuthType: plan.AuthType.ValueString(),
 		URL:      plan.URL.ValueString(),
 		Disable:  plan.Disable.ValueBool(),
@@ -467,4 +505,57 @@ func validateWebhookEvents(ctx context.Context, client *cidaas.Client, events []
 		}
 	}
 	return diags
+}
+
+const (
+	// webhookNameMaxLen and webhookNameIllegalChars mirror webhook-srv's WebhookSetup.Validate
+	// (internal/webhookmodels/webhookSetup.go). The length is counted in bytes, as webhook-srv does.
+	webhookNameMaxLen       = 100
+	webhookNameIllegalChars = "/|<>*`\u00b4'#,;!?\\${}+"
+)
+
+// webhookNameIllegalCharsDoc lists the illegal characters separated by spaces for the docs.
+var webhookNameIllegalCharsDoc = strings.Join(strings.Split(webhookNameIllegalChars, ""), " ")
+
+// webhookNameValidator rejects names webhook-srv would reject (illegal characters) or change
+// (it trims surrounding whitespace, which would make the stored name differ from the configuration).
+type webhookNameValidator struct{}
+
+var _ validator.String = webhookNameValidator{}
+
+func (v webhookNameValidator) Description(_ context.Context) string {
+	return "name must not start or end with whitespace or contain any of " + webhookNameIllegalCharsDoc
+}
+
+func (v webhookNameValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v webhookNameValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	name := req.ConfigValue.ValueString()
+	if strings.TrimSpace(name) != name {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid webhook name",
+			fmt.Sprintf("%q must not start or end with whitespace: webhook-srv trims it, so the stored name would differ from the configuration.", name))
+	}
+	if strings.ContainsAny(name, webhookNameIllegalChars) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid webhook name",
+			fmt.Sprintf("%q must not contain any of these characters: %s", name, webhookNameIllegalCharsDoc))
+	}
+}
+
+// resolveWebhookName returns the name to store in state after a create or update. A configured
+// name must come back from webhook-srv: versions before v1.14.0 don't know the field and drop it,
+// which would otherwise fail with "Provider produced inconsistent result after apply".
+func resolveWebhookName(planned types.String, stored string) (types.String, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	if !planned.IsNull() && !planned.IsUnknown() && planned.ValueString() != stored {
+		diags.AddAttributeError(path.Root("name"), "webhook name not stored",
+			fmt.Sprintf("webhook-srv returned the name %q instead of %q. Webhook names need webhook-srv v1.14.0 or later; "+
+				"remove the name attribute or update cidaas.", stored, planned.ValueString()))
+		return planned, diags
+	}
+	return util.StringValueOrNull(&stored), diags
 }

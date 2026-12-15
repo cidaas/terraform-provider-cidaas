@@ -6,6 +6,8 @@
 # to other options by simply updating the auth_type value without needing to modify other parts of the configuration.
 
 resource "cidaas_webhook" "sample_webhook" {
+  # Optional display name shown in the Admin UI instead of the URL (webhook-srv v1.14.0+).
+  name      = "CRM account sync"
   auth_type = "APIKEY"
   url       = "https://cidaas.de/webhook-srv/webhook"
   events = [

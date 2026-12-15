@@ -7,7 +7,6 @@ resource "cidaas_registration_field" "select" {
   internal                                       = false
   required                                       = true
   read_only                                      = false
-  is_group                                       = false
   unique                                         = false
   overwrite_with_null_value_from_social_provider = false
   is_searchable                                  = true
