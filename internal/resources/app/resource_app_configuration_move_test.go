@@ -190,6 +190,36 @@ func TestRead_NotFoundErrors(t *testing.T) {
 	}
 }
 
+// TestMoveThenRead_MissingAppErrors is the production seam: MoveState (no client) then Read 404.
+func TestMoveThenRead_MissingAppErrors(t *testing.T) {
+	ctx := context.Background()
+	r := &appConfigurationResource{}
+	cid := "missing-after-move"
+	moveReq := resource.MoveStateRequest{
+		SourceTypeName:        "cidaas_app",
+		SourceProviderAddress: "registry.terraform.io/cidaas/cidaas",
+		SourceState:           makeLegacyAppSourceState(t, &cid),
+	}
+	moveResp := resource.MoveStateResponse{TargetState: makeEmptyTargetState(t, r)}
+	r.moveFromLegacyApp(ctx, moveReq, &moveResp)
+	if moveResp.Diagnostics.HasError() {
+		t.Fatalf("move: %v", moveResp.Diagnostics)
+	}
+
+	r.client = newAppTestClient(t, http.StatusNotFound, `{"success":false,"status":404,"error":{"code":"APP10001","message":"not found"}}`)
+	readResp := resource.ReadResponse{State: moveResp.TargetState}
+	r.Read(ctx, resource.ReadRequest{State: moveResp.TargetState}, &readResp)
+	if !readResp.Diagnostics.HasError() {
+		t.Fatal("expected Read error after move when app is missing")
+	}
+	if readResp.State.Raw.IsNull() {
+		t.Fatal("404 after move must not RemoveResource")
+	}
+	if readResp.Diagnostics[0].Summary() != "App configuration not found" {
+		t.Fatalf("unexpected summary %q", readResp.Diagnostics[0].Summary())
+	}
+}
+
 func TestRead_ForbiddenErrors(t *testing.T) {
 	ctx := context.Background()
 	r := &appConfigurationResource{

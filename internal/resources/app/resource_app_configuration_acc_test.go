@@ -503,6 +503,10 @@ func TestAccAppConfiguration_MoveFromLegacyApp(t *testing.T) {
 }
 
 func testAccLegacyAppForMoveConfig(name string) string {
+	return testAccLegacyAppForMoveConfigExtra(name, "")
+}
+
+func testAccLegacyAppForMoveConfigExtra(name, extra string) string {
 	return fmt.Sprintf(`
 %s
 resource "cidaas_app" "test" {
@@ -516,11 +520,24 @@ resource "cidaas_app" "test" {
   allowed_scopes      = ["openid"]
   response_types      = ["code"]
   grant_types         = ["authorization_code"]
+  %s
 }
-`, acctest.ProviderConfig(), name)
+`, acctest.ProviderConfig(), name, extra)
 }
 
 func testAccAppConfigurationMovedFromLegacyConfig(name string) string {
+	return testAccAppConfigurationMovedFromLegacyConfigAuth(name, "none", "")
+}
+
+func testAccAppConfigurationMovedFromLegacyConfigAuth(name, authMethod, extra string) string {
+	pkce := ""
+	if authMethod == "none" {
+		pkce = `
+  pkce = {
+    require_pkce          = true
+    code_challenge_method = ["S256"]
+  }`
+	}
 	return fmt.Sprintf(`
 %s
 resource "cidaas_app_configuration" "test" {
@@ -529,14 +546,165 @@ resource "cidaas_app_configuration" "test" {
 
   grant_types    = ["authorization_code"]
   response_types = ["code"]
-
-  pkce = {
-    require_pkce          = true
-    code_challenge_method = ["S256"]
-  }
+  %s
 
   client_auth_config = {
-    token_endpoint_auth_method = "none"
+    token_endpoint_auth_method = %q
+  }
+
+  redirect_uris = {
+    redirect_uris       = ["https://example.com/callback"]
+    allowed_logout_urls = ["https://example.com"]
+  }
+
+  ownership_details = {
+    company_name    = "Terraform Acc Test Corp"
+    company_address = "1 Test Way"
+    company_website = "https://example.com"
+  }
+
+  scopes = {
+    allowed_scopes = ["openid"]
+  }
+  %s
+}
+
+moved {
+  from = cidaas_app.test
+  to   = cidaas_app_configuration.test
+}
+`, acctest.ProviderConfig(), name, pkce, authMethod, extra)
+}
+
+// TestAccAppConfiguration_MoveFromLegacyApp_MissingApp: delete the app after create, then moved
+// must fail closed (Read 404), not plan a create.
+func TestAccAppConfiguration_MoveFromLegacyApp_MissingApp(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-move-miss-" + acctest.RandString(8)
+	legacyName := "cidaas_app.test"
+	var clientID string
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_8_0),
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: testAccLegacyAppForMoveConfig(name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(legacyName, "client_id"),
+					func(s *terraform.State) error {
+						rs := s.RootModule().Resources[legacyName]
+						clientID = rs.Primary.Attributes["client_id"]
+						return nil
+					},
+				),
+			},
+			{
+				PreConfig: func() {
+					c, err := accClient(context.Background())
+					if err != nil {
+						t.Fatalf("acc client: %v", err)
+					}
+					if err := c.AppConfiguration.Delete(context.Background(), clientID); err != nil {
+						t.Fatalf("delete app %s before move: %v", clientID, err)
+					}
+				},
+				Config:      testAccAppConfigurationMovedFromLegacyConfig(name),
+				ExpectError: regexp.MustCompile(`App configuration not found`),
+			},
+		},
+	})
+}
+
+// TestAccAppConfiguration_MoveFromLegacyApp_PublicClient: auth method none → client_secret null after move.
+func TestAccAppConfiguration_MoveFromLegacyApp_PublicClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-move-pub-" + acctest.RandString(8)
+	resourceName := "cidaas_app_configuration.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_8_0),
+		},
+		CheckDestroy: testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccLegacyAppForMoveConfigExtra(name, `token_endpoint_auth_method = "none"`),
+				Check:  resource.TestCheckResourceAttr("cidaas_app.test", "token_endpoint_auth_method", "none"),
+			},
+			{
+				Config: testAccAppConfigurationMovedFromLegacyConfig(name),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "client_auth_config.token_endpoint_auth_method", "none"),
+					resource.TestCheckNoResourceAttr(resourceName, "client_secret"),
+				),
+			},
+		},
+	})
+}
+
+// TestAccAppConfiguration_MoveFromLegacyApp_CustomSecret: own client_secret on legacy app is kept after move.
+func TestAccAppConfiguration_MoveFromLegacyApp_CustomSecret(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping acceptance test in short mode")
+	}
+	t.Parallel()
+	acctest.SkipIfV3(t)
+
+	name := "tf-move-sec-" + acctest.RandString(8)
+	secret := "own-" + acctest.RandString(32)
+	resourceName := "cidaas_app_configuration.test"
+	// REGULAR_WEB + client_secret_post matches confidential create with a supplied secret.
+	legacy := fmt.Sprintf(`
+%s
+resource "cidaas_app" "test" {
+  client_name                   = %q
+  client_type                   = "REGULAR_WEB"
+  company_name                  = "Terraform Acc Test Corp"
+  company_address               = "1 Test Way"
+  company_website               = "https://example.com"
+  redirect_uris                 = ["https://example.com/callback"]
+  allowed_logout_urls           = ["https://example.com"]
+  allowed_scopes                = ["openid"]
+  response_types                = ["code"]
+  grant_types                   = ["authorization_code", "refresh_token"]
+  token_endpoint_auth_method    = "client_secret_post"
+  client_secret                 = %q
+}
+`, acctest.ProviderConfig(), name, secret)
+
+	moved := fmt.Sprintf(`
+%s
+resource "cidaas_app_configuration" "test" {
+  client_name = %q
+  client_type = "REGULAR_WEB"
+
+  grant_types    = ["authorization_code", "refresh_token"]
+  response_types = ["code"]
+
+  client_auth_config = {
+    token_endpoint_auth_method = "client_secret_post"
   }
 
   redirect_uris = {
@@ -560,4 +728,29 @@ moved {
   to   = cidaas_app_configuration.test
 }
 `, acctest.ProviderConfig(), name)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_8_0),
+		},
+		CheckDestroy: testCheckAppConfigurationDestroyed(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: legacy,
+				Check:  resource.TestCheckResourceAttr("cidaas_app.test", "client_secret", secret),
+			},
+			{
+				Config: moved,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
+					},
+				},
+				Check: resource.TestCheckResourceAttr(resourceName, "client_secret", secret),
+			},
+		},
+	})
 }
