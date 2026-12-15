@@ -24,7 +24,8 @@ acceptance_test:
 dependency_scanning:
   image: golang:1.25.8
 
-# Included go-lib template defines these with `rules:`; cannot also set `only:` (GitLab rejects the mix).
+# Disable template jobs. Keyword must match the included go-lib.yml job:
+# get_version uses `rules:` there; release still uses `only:`. Mixing both on one job fails CI lint.
 get_version:
   stage: prepare
   rules:
@@ -32,8 +33,8 @@ get_version:
 
 release:
   stage: release
-  rules:
-    - when: never
+  only:
+    - never
 
 lint:
   allow_failure: true
