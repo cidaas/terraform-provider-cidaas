@@ -5,7 +5,6 @@ resource "cidaas_registration_field" "consent" {
   internal                                       = false
   required                                       = true
   read_only                                      = false
-  is_group                                       = false
   unique                                         = false
   overwrite_with_null_value_from_social_provider = true
   is_searchable                                  = true

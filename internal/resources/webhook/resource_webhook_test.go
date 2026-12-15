@@ -272,3 +272,56 @@ func webhookResouceFullConfig(authType, resourceID, url string) string {
 			}
 		}`, acctest.GetBaseURL(), resourceID, authType, url)
 }
+
+// TestAccWebhookResource_Name needs webhook-srv v1.14.0+ (webhook names).
+func TestAccWebhookResource_Name(t *testing.T) {
+	t.Parallel()
+	testResourceID := acctest.RandString(10)
+	testResourceName := fmt.Sprintf("%s.%s", base.RESOURCE_WEBHOOK, testResourceID)
+	testURL := testWebhookURL(acctest.RandString(10))
+
+	config := func(nameLine string) string {
+		return fmt.Sprintf(`
+		provider "cidaas" {
+			base_url = "%s"
+		}
+		resource "cidaas_webhook" "%s" {
+			%s
+			auth_type = "APIKEY"
+			url = "%s"
+			events = ["ACCOUNT_MODIFIED"]
+			apikey_config = {
+				key = "api-key"
+				placeholder = "key"
+				placement = "query"
+			}
+		}`, acctest.GetBaseURL(), testResourceID, nameLine, testURL)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.TestAccPreCheck(t) },
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		CheckDestroy:             testCheckWebhookDestroyed(testResourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: config(`name = "Terraform acc test"`),
+				Check:  resource.TestCheckResourceAttr(testResourceName, "name", "Terraform acc test"),
+			},
+			{
+				ResourceName:            testResourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"created_at", "updated_at"},
+			},
+			{
+				Config: config(`name = "Terraform acc test (renamed)"`),
+				Check:  resource.TestCheckResourceAttr(testResourceName, "name", "Terraform acc test (renamed)"),
+			},
+			{
+				// Removing the attribute keeps the stored name (webhook-srv can't clear it).
+				Config: config(``),
+				Check:  resource.TestCheckResourceAttr(testResourceName, "name", "Terraform acc test (renamed)"),
+			},
+		},
+	})
+}

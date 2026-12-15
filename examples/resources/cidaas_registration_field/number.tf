@@ -5,7 +5,6 @@ resource "cidaas_registration_field" "number" {
   internal                                       = true
   required                                       = true
   read_only                                      = true
-  is_group                                       = false
   unique                                         = true
   overwrite_with_null_value_from_social_provider = false
   is_searchable                                  = true
