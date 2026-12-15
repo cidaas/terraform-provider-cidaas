@@ -30,6 +30,7 @@ var movedFromLegacyAppValue = []byte(`true`)
 // extraProviderNamespaces are further accepted source namespaces besides providerNamespace. It is
 // empty in the provider binary; the package's tests add "hashicorp", the namespace
 // terraform-plugin-testing gives in-process providers (resource_app_configuration_move_hooks_test.go).
+// Test-only: never set it in non-test code, or other providers' resources could be moved.
 var extraProviderNamespaces []string
 
 type privateStateGetter interface {
