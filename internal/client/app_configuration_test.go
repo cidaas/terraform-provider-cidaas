@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAppConfigurationCreateGetUpdateDelete(t *testing.T) {
@@ -204,5 +205,67 @@ func TestClientSecretsDecodeAndCurrentSecret(t *testing.T) {
 	}
 	if (AppConfigurationModel{}).CurrentSecret() != "" {
 		t.Fatal("CurrentSecret on empty model must be empty")
+	}
+}
+
+// TestCurrentSecretRule mirrors app-model migration.legacyClientSecret (the value cidaas_app shows):
+// newest live secret by issued_at, later entry on a tie, else the first non-empty one.
+func TestCurrentSecretRule(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	past, future := "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z"
+	sec := func(value, issued, expires string) SecretData {
+		return SecretData{ClientSecret: value, ClientSecretIssuedAt: FlexTimestamp(issued), ClientSecretExpiresAt: FlexTimestamp(expires)}
+	}
+	cases := []struct {
+		name    string
+		secrets []SecretData
+		want    string
+	}{
+		{"no secrets", nil, ""},
+		{"one secret", []SecretData{sec("A", "2026-01-01T00:00:00Z", "")}, "A"},
+		{"rotation: old retiring, new appended", []SecretData{
+			sec("old", "2026-01-01T00:00:00Z", future), sec("new", "2026-11-01T00:00:00Z", ""),
+		}, "new"},
+		// v1 -> v3 migration appends the legacy top-level secret with issued_at = app creation time.
+		{"legacy secret appended with an older issued_at", []SecretData{
+			sec("x", "2025-06-01T00:00:00Z", ""), sec("y", "2022-01-01T00:00:00Z", ""),
+		}, "x"},
+		{"last entry expired", []SecretData{
+			sec("A", "2026-01-01T00:00:00Z", ""), sec("B", "2026-11-01T00:00:00Z", past),
+		}, "A"},
+		{"expiry equal to now has passed", []SecretData{
+			sec("A", "2026-01-01T00:00:00Z", ""), sec("B", "2026-11-01T00:00:00Z", "2026-12-15T12:00:00Z"),
+		}, "A"},
+		{"expiry 0 never expires", []SecretData{
+			sec("A", "2026-01-01T00:00:00Z", ""), sec("B", "2026-11-01T00:00:00Z", "0"),
+		}, "B"},
+		{"tie: later entry wins", []SecretData{
+			sec("first", "2026-01-01T00:00:00Z", ""), sec("second", "2026-01-01T00:00:00Z", ""),
+		}, "second"},
+		{"missing issued_at sorts oldest", []SecretData{
+			sec("dated", "2020-01-01T00:00:00Z", ""), sec("undated", "", ""),
+		}, "dated"},
+		{"no issued_at at all: later entry wins", []SecretData{sec("a", "", ""), sec("b", "", "")}, "b"},
+		{"legacy unix millis timestamps", []SecretData{
+			sec("newer", "1767225600000", ""), sec("older", "1640995200000", ""),
+		}, "newer"},
+		{"empty secret skipped", []SecretData{
+			sec("A", "2026-01-01T00:00:00Z", ""), sec("", "2026-11-01T00:00:00Z", ""),
+		}, "A"},
+		{"all expired: first non-empty", []SecretData{
+			sec("", "2026-01-01T00:00:00Z", past), sec("A", "2026-02-01T00:00:00Z", past), sec("B", "2026-03-01T00:00:00Z", past),
+		}, "A"},
+		{"unreadable expiry treated as none", []SecretData{
+			sec("A", "2026-01-01T00:00:00Z", ""), sec("B", "2026-11-01T00:00:00Z", "not-a-date"),
+		}, "B"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := AppConfigurationModel{ClientSecrets: tc.secrets}
+			if got := m.currentSecretAt(now); got != tc.want {
+				t.Fatalf("currentSecretAt = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

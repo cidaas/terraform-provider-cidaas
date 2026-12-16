@@ -34,6 +34,11 @@ resource "cidaas_app_configuration" "example" {
     redirect_uris = ["https://example.com/callback"]
   }
 
+  # Required for web client types (SINGLE_PAGE, REGULAR_WEB, THIRD_PARTY) in app-srv v2.18.0+.
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
+  }
+
   ownership_details = {
     company_name    = "Example Corp"
     company_address = "1 Example Way"
@@ -137,6 +142,10 @@ resource "cidaas_app_configuration" "web" {
   redirect_uris = {
     redirect_uris       = ["https://example.com/callback"]
     allowed_logout_urls = ["https://example.com"]
+  }
+
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
   }
 
   ownership_details = {

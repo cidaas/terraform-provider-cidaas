@@ -26,6 +26,7 @@ var (
 	_ resource.ResourceWithImportState    = &appConfigurationResource{}
 	_ resource.ResourceWithValidateConfig = &appConfigurationResource{}
 	_ resource.ResourceWithModifyPlan     = &appConfigurationResource{}
+	_ resource.ResourceWithMoveState      = &appConfigurationResource{}
 
 	clientTypeValues = []string{
 		"NON_INTERACTIVE",
@@ -125,7 +126,7 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 				Computed:  true,
 				Sensitive: true,
 				MarkdownDescription: "All client secrets of the app (at most two: the retiring and the current secret during rotation). " +
-					"The last entry is the current secret (`client_secret`). Read-only.",
+					"`client_secret` is the newest of them that hasn't expired (by `client_secret_issued_at`). Read-only.",
 				PlanModifiers: []planmodifier.List{
 					clientSecretsPlanModifier{},
 				},
@@ -638,7 +639,9 @@ func (r *appConfigurationResource) Create(ctx context.Context, req resource.Crea
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-// Read refreshes state via GET /app-srv/apps/{client_id}. Removes from state on 404.
+// Read refreshes state via GET /app-srv/apps/{client_id}. Removes from state on 404, except right
+// after a `moved` block from cidaas_app (#2655): there a missing app is an error, so the move can't
+// turn into a planned create of a second app. MoveState can't check this itself (no API client).
 func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	if r.client == nil {
 		resp.Diagnostics.AddError("Provider not configured", "Configure the provider before managing resources.")
@@ -649,9 +652,19 @@ func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	res, err := r.client.AppConfiguration.Get(ctx, state.ClientID.ValueString())
+	clientID := state.ClientID.ValueString()
+	res, err := r.client.AppConfiguration.Get(ctx, clientID)
 	if err != nil {
 		if errors.Is(err, client.ErrNotFound) {
+			if isMovedFromLegacyApp(ctx, req.Private) {
+				resp.Diagnostics.AddError(
+					"App moved from cidaas_app not found",
+					fmt.Sprintf("GET /app-srv/apps/%s returned 404. The move from cidaas_app was stopped so that Terraform "+
+						"doesn't create a new app. Check that the provider points at the right tenant (base_url) and that "+
+						"the app exists, or remove the moved block.", clientID),
+				)
+				return
+			}
 			resp.State.RemoveResource(ctx)
 			return
 		}
@@ -665,6 +678,9 @@ func (r *appConfigurationResource) Read(ctx context.Context, req resource.ReadRe
 	}
 	keepEquivalent(&state, &next)
 	resp.Diagnostics.Append(markSettingsRead(ctx, resp.Private)...)
+	if isMovedFromLegacyApp(ctx, req.Private) && resp.Private != nil {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, movedFromLegacyAppKey, nil)...)
+	}
 	keepEmptyIdentityProviders(state.IdentityProviders, &next)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &next)...)
 }

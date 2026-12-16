@@ -49,10 +49,68 @@ func mergeAppConfiguration(current map[string]any, desired AppConfigurationModel
 		keep[k] = true
 	}
 	mergeManagedFields(out, desiredMap, reflect.TypeOf(desired), "", keep)
+	dropLeftoverCiba(out, desired, keep)
 	for _, k := range appServerOwnedKeys {
 		delete(out, k)
 	}
 	return out, nil
+}
+
+// dropLeftoverCiba removes ciba_config from the PUT body where app-srv would reject it or where it
+// is only app-srv's legacy default:
+//   - public client (token_endpoint_auth_method none): app-srv rejects any CIBA setting on every
+//     update (rule oauth.public_client.ciba_config.must_be_empty), and the provider never plans one
+//     for a public client unless it is configured (then plan validation fails first);
+//   - no ciba_config in the plan and the stored one is only the default the legacy API gives every
+//     app (backchannel_token_delivery_mode poll, nothing else; app-model appv1.NewAppAccessor),
+//     e.g. an app that was public and becomes confidential: keeping it would make the result differ
+//     from the plan. A real CIBA configuration is never removed this way.
+//
+// Without this, merge:"keep" sends the stored leftover back and app-srv answers APP10015 (#2655).
+func dropLeftoverCiba(out map[string]any, desired AppConfigurationModel, keep map[string]bool) {
+	method := ""
+	if desired.ClientAuthConfig != nil {
+		method = desired.ClientAuthConfig.TokenEndpointAuthMethod
+	}
+	if method == "" {
+		if cac, ok := out["client_auth_config"].(map[string]any); ok {
+			method, _ = cac["token_endpoint_auth_method"].(string)
+		}
+	}
+	if method == AuthMethodNone {
+		delete(out, "ciba_config")
+		return
+	}
+	if desired.CibaConfig != nil {
+		return
+	}
+	for k := range keep {
+		if k == "ciba_config" || strings.HasPrefix(k, "ciba_config.") {
+			return // not read yet: keep what is stored
+		}
+	}
+	if IsLegacyCibaDefault(out["ciba_config"]) {
+		delete(out, "ciba_config")
+	}
+}
+
+// AuthMethodNone is the token_endpoint_auth_method of a public client.
+const AuthMethodNone = "none"
+
+// IsLegacyCibaDefault reports whether v (a stored ciba_config) is only the default the legacy API
+// gives every app: backchannel_token_delivery_mode poll and no other CIBA setting.
+func IsLegacyCibaDefault(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok || m["backchannel_token_delivery_mode"] != "poll" {
+		return false
+	}
+	for k, val := range m {
+		if k == "backchannel_token_delivery_mode" || val == nil || val == "" {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // mergeManagedFields overlays desired onto dst for every JSON field declared on t. prefix is the

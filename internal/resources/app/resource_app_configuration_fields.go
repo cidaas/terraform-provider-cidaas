@@ -730,7 +730,18 @@ func (c *appConfigurationConfig) flattenExtraSettings(m client.AppConfigurationM
 		diags.Append(d...)
 		*o.value = obj
 	}
+	if isPublicClient(m) {
+		// A public client can't have CIBA in app-srv: a stored value is the default the legacy API
+		// gives every app (backchannel_token_delivery_mode poll). It's not shown, and the next update
+		// removes it (client.dropLeftoverCiba), #2655.
+		c.CibaConfig = types.ObjectNull(specAttrTypes(cibaConfigSpec))
+	}
 	return diags
+}
+
+// isPublicClient reports whether the app uses token_endpoint_auth_method none.
+func isPublicClient(m client.AppConfigurationModel) bool {
+	return m.ClientAuthConfig != nil && m.ClientAuthConfig.TokenEndpointAuthMethod == client.AuthMethodNone
 }
 
 // unknownPaths returns the JSON paths (prefix + field) of the attributes of obj that are unknown

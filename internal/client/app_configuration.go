@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // AppConfigurationService calls app-srv app configuration APIs (/app-srv/apps).
@@ -109,12 +111,77 @@ func (t *FlexTimestamp) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// CurrentSecret returns the active client secret (the last entry), or "" when none.
+// CurrentSecret returns the app's current client secret, or "" when it has none.
+//
+// It uses app-srv's rule (app-model migration.legacyClientSecret, mapper_appmodel_to_app.go): the
+// newest live secret (non-empty, not expired) by client_secret_issued_at, the later list entry
+// winning a tie; when no secret is live, the first non-empty one. This is the value the legacy
+// API, and so cidaas_app, shows as client_secret, so a `moved` block from cidaas_app keeps it
+// (#2655). The list order alone is not reliable: the v1 to v3 migration appends the legacy
+// secret with the app's creation time as issued_at, and an expired secret can be the last entry.
 func (m AppConfigurationModel) CurrentSecret() string {
-	if len(m.ClientSecrets) == 0 {
-		return ""
+	return m.currentSecretAt(time.Now())
+}
+
+func (m AppConfigurationModel) currentSecretAt(now time.Time) string {
+	best := -1
+	for i, s := range m.ClientSecrets {
+		if s.ClientSecret == "" || s.expiredAt(now) {
+			continue
+		}
+		if best == -1 || !s.issuedAt().Before(m.ClientSecrets[best].issuedAt()) {
+			best = i
+		}
 	}
-	return m.ClientSecrets[len(m.ClientSecrets)-1].ClientSecret
+	if best >= 0 {
+		return m.ClientSecrets[best].ClientSecret
+	}
+	for _, s := range m.ClientSecrets {
+		if s.ClientSecret != "" {
+			return s.ClientSecret
+		}
+	}
+	return ""
+}
+
+// issuedAt returns client_secret_issued_at truncated to millis (app-srv's stored precision).
+// A missing or unreadable value sorts as the oldest, like in app-srv.
+func (s SecretData) issuedAt() time.Time {
+	t, ok := s.ClientSecretIssuedAt.Time()
+	if !ok {
+		return time.Time{}
+	}
+	return time.UnixMilli(t.UnixMilli())
+}
+
+// expiredAt mirrors app-model ClientSecretData.expiredAt: no expiry (or 0) never expires, and an
+// expiry equal to now has passed. An unreadable expiry is treated as no expiry.
+func (s SecretData) expiredAt(now time.Time) bool {
+	t, ok := s.ClientSecretExpiresAt.Time()
+	if !ok || t.UnixMilli() == 0 {
+		return false
+	}
+	return !now.Before(t)
+}
+
+// Time parses the timestamp: RFC 3339 (appv3) or unix millis (legacy). ok is false when it is
+// empty or unreadable.
+func (t FlexTimestamp) Time() (time.Time, bool) {
+	raw := strings.TrimSpace(string(t))
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		return time.UnixMilli(ms), true
+	}
+	if f, err := strconv.ParseFloat(raw, 64); err == nil {
+		return time.UnixMilli(int64(f)), true
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
 }
 
 // PKCEConfig is the app-srv nested `pkce` object.

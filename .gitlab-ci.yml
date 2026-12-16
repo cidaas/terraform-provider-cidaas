@@ -24,6 +24,8 @@ acceptance_test:
 dependency_scanning:
   image: golang:1.27.5
 
+# Disable template jobs. Keyword must match the included go-lib.yml job:
+# get_version uses `rules:` there; release still uses `only:`. Mixing both on one job fails CI lint.
 get_version:
   stage: prepare
   rules:
@@ -34,7 +36,12 @@ release:
   only:
     - never
 
+# The template's golangci-lint image (v2.13.2) can't read Go 1.27 export data ("export data version 5 is
+# greater than maximum supported version 4"), and go.mod targets go 1.27.5. v2.16.0 is built on
+# golang:1.27 with x/tools v0.53.0. Remove once the common-templates lint image is updated.
 lint:
+  image: golangci/golangci-lint:v2.16.0-alpine
   allow_failure: true
 lint:diff:
+  image: golangci/golangci-lint:v2.16.0-alpine
   allow_failure: true

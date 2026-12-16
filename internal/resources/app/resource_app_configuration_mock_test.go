@@ -14,6 +14,7 @@ import (
 
 	acctest "github.com/Cidaas/terraform-provider-cidaas/internal/test"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -28,6 +29,11 @@ type mockAppConfigurationAPI struct {
 	// even when the request carries client_secrets (v2.14.0+ keeps them, auth#3809).
 	ignoreSuppliedSecret bool
 	deletes              int
+	// creates counts POST /app-srv/apps (new v3 apps), so tests can assert no second app is made.
+	creates int
+	// legacy holds the v1 view (/apps-srv/clients, used by cidaas_app) of apps created through
+	// the legacy API. Like app-srv, v1 and v3 share one app: the v3 document lives in apps.
+	legacy map[string]map[string]any
 	// normalize, when set, rewrites a created / updated app the way app-srv stores it
 	// (e.g. omitempty fields drop false / 0 / "").
 	normalize func(app map[string]any)
@@ -136,6 +142,13 @@ func (m *mockAppConfigurationAPI) lastPut() map[string]any {
 	return m.puts[len(m.puts)-1]
 }
 
+// removeApp deletes an app the way an Admin UI / API delete would (next Read sees 404).
+func (m *mockAppConfigurationAPI) removeApp(clientID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.apps, clientID)
+}
+
 func newMockAppConfigurationAPI(t *testing.T) (*mockAppConfigurationAPI, *httptest.Server) {
 	t.Helper()
 	m := &mockAppConfigurationAPI{apps: map[string]map[string]any{}}
@@ -188,6 +201,10 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "mock-token"})
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/apps-srv/clients") {
+		m.serveLegacy(w, r, respond, fail)
+		return
+	}
 	if !strings.HasPrefix(r.URL.Path, "/app-srv/apps") {
 		fail(http.StatusNotFound, "not found")
 		return
@@ -214,6 +231,13 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		_ = json.Unmarshal(raw, &body)
 	}
 	validate := func(app map[string]any) bool {
+		// app-srv rule oauth.public_client.ciba_config.must_be_empty (runtime enforced on create
+		// and on every update): any CIBA setting on a public client fails.
+		if ciba, _ := app["ciba_config"].(map[string]any); len(ciba) > 0 && authMethod(app) == "none" {
+			fail(http.StatusBadRequest, "public clients cannot authenticate at the backchannel authentication endpoint; "+
+				"CIBA requires a confidential client - set a token_endpoint_auth_method or remove ciba_config")
+			return false
+		}
 		if payload, _ := app["additional_access_token_payload"].([]any); len(payload) > 0 {
 			if ct := app["client_type"]; ct == "SAML_SP" {
 				fail(http.StatusBadRequest, "additional_access_token_payload is not allowed for client_type "+ct.(string))
@@ -228,6 +252,7 @@ func (m *mockAppConfigurationAPI) serve(w http.ResponseWriter, r *http.Request) 
 		if !validate(body) {
 			return
 		}
+		m.creates++
 		id := fmt.Sprintf("client-%d", len(m.apps)+1)
 		body["_id"], body["client_id"], body["created_time"] = id, id, "2026-01-01T00:00:00Z"
 		body["signing_key_config"] = map[string]any{"active_kid": "kid-1"}
@@ -330,6 +355,7 @@ func requiredAttrsFor(clientType, extra string) string {
 			{"response_types", `response_types = ["code"]`},
 			{"redirect_uris", `redirect_uris = { redirect_uris = ["https://example.com/cb"] }`},
 			{"client_auth_config", `client_auth_config = { token_endpoint_auth_method = "client_secret_post" }`},
+			{"oidc_client_metadata", `oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`},
 		}
 	default:
 		attrs = [][2]string{
@@ -337,6 +363,7 @@ func requiredAttrsFor(clientType, extra string) string {
 			{"response_types", `response_types = ["code"]`},
 			{"redirect_uris", `redirect_uris = { redirect_uris = ["https://example.com/cb"] }`},
 			{"client_auth_config", `client_auth_config = { token_endpoint_auth_method = "none" }`},
+			{"oidc_client_metadata", `oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`},
 		}
 	}
 	var out []string
@@ -349,10 +376,11 @@ func requiredAttrsFor(clientType, extra string) string {
 }
 
 // spaRequiredAttrs are the attributes app-srv requires for a new SINGLE_PAGE app.
-const spaRequiredAttrs = `grant_types        = ["authorization_code"]
-  response_types     = ["code"]
-  redirect_uris      = { redirect_uris = ["https://example.com/cb"] }
-  client_auth_config = { token_endpoint_auth_method = "none" }`
+const spaRequiredAttrs = `grant_types          = ["authorization_code"]
+  response_types       = ["code"]
+  redirect_uris        = { redirect_uris = ["https://example.com/cb"] }
+  client_auth_config   = { token_endpoint_auth_method = "none" }
+  oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`
 
 func mockAppConfigurationConfig(baseURL, clientType, scopes, payload string) string {
 	return fmt.Sprintf(`
@@ -852,7 +880,7 @@ resource "cidaas_app_configuration" "test" {
 		Steps: []resource.TestStep{
 			{
 				Config:      bare(""),
-				ExpectError: regexp.MustCompile(`(?s)redirect_uris\.redirect_uris.*client_auth_config.*grant_types.*response_types`),
+				ExpectError: regexp.MustCompile(`(?s)redirect_uris\.redirect_uris.*client_auth_config.*initiate_login_uri.*grant_types.*response_types`),
 			},
 			{
 				Config:      bare(`grant_types = ["refresh_token"]`),
@@ -872,6 +900,117 @@ resource "cidaas_app_configuration" "test" {
 					}
 					return nil
 				},
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_ReadNotFoundRecreatesWithoutMove: an app_configuration that was never
+// moved keeps the normal behaviour on 404 (removed from state, recreated). The #2655 404 error is
+// limited to the first read after a moved block.
+func TestAppConfigurationMock_ReadNotFoundRecreatesWithoutMove(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	cfg := mockAppConfigurationConfig(server.URL, "NON_INTERACTIVE", `["openid"]`, "")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				PreConfig: func() { m.removeApp("client-1") },
+				Config:    cfg,
+				Check: func(*terraform.State) error {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					if m.creates != 2 {
+						return fmt.Errorf("expected the deleted app to be recreated (2 creates), got %d", m.creates)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_AppWithoutOwnershipDetails: an app without owner_ship_details (e.g.
+// created outside Terraform) can be imported and refreshed. ownership_details is required in the
+// configuration, so the plan is a normal in-place update that sets it, not a provider error.
+func TestAppConfigurationMock_AppWithoutOwnershipDetails(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	cfg := mockAppConfigurationConfig(server.URL, "NON_INTERACTIVE", `["openid"]`, "")
+	dropOwnership := func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.apps["client-1"], "owner_ship_details")
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				// Import reads the app: it used to fail with a value conversion error.
+				PreConfig:     dropOwnership,
+				Config:        cfg,
+				ResourceName:  "cidaas_app_configuration.test",
+				ImportState:   true,
+				ImportStateId: "client-1",
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if len(states) != 1 || states[0].Attributes["client_id"] != "client-1" {
+						return fmt.Errorf("unexpected import result: %v", states)
+					}
+					if v, ok := states[0].Attributes["ownership_details.%"]; ok && v != "0" {
+						return fmt.Errorf("ownership_details must be null after import, got %q", v)
+					}
+					return nil
+				},
+			},
+			{
+				// Refresh + plan: in-place update that sets the configured ownership details again.
+				Config: cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("cidaas_app_configuration.test", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: func(*terraform.State) error {
+					if got := m.field("client-1", "owner_ship_details", "company_name"); got != "Co" {
+						return fmt.Errorf("owner_ship_details.company_name = %v after apply, want Co", got)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestAppConfigurationMock_ExistingAppWithoutInitiateLoginURI: an existing web app without
+// initiate_login_uri (e.g. created before app-srv v2.18.0) keeps planning cleanly while nothing
+// changes; only a plan that changes the app requires the URI (PnD 2454).
+func TestAppConfigurationMock_ExistingAppWithoutInitiateLoginURI(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	cfg := mockAppConfigurationConfig(server.URL, "SINGLE_PAGE", `["openid"]`, "")
+	withoutURI := strings.Replace(cfg, `oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`, "", 1)
+	if withoutURI == cfg {
+		t.Fatal("test config is expected to set initiate_login_uri")
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				// The URI is removed outside Terraform; the config no longer sets it either.
+				PreConfig: func() {
+					m.mu.Lock()
+					delete(m.apps["client-1"], "oidc_client_metadata")
+					m.mu.Unlock()
+				},
+				Config:   withoutURI,
+				PlanOnly: true, // no change: no error, empty plan
+			},
+			{
+				Config:      strings.Replace(withoutURI, `client_name = "payload-app"`, `client_name = "payload-app-2"`, 1),
+				ExpectError: regexp.MustCompile(`Missing required initiate_login_uri for SINGLE_PAGE`),
 			},
 		},
 	})

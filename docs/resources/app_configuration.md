@@ -259,7 +259,7 @@ resource "cidaas_app_configuration" "secure_web" {
 
 ### Read-Only
 
-- `client_secrets` (Attributes List, Sensitive) All client secrets of the app (at most two: the retiring and the current secret during rotation). The last entry is the current secret (`client_secret`). Read-only. (see [below for nested schema](#nestedatt--client_secrets))
+- `client_secrets` (Attributes List, Sensitive) All client secrets of the app (at most two: the retiring and the current secret during rotation). `client_secret` is the newest of them that hasn't expired (by `client_secret_issued_at`). Read-only. (see [below for nested schema](#nestedatt--client_secrets))
 - `owner` (String) Application owner. Always `client` for Trustdesk customer apps (set automatically on create/update).
 - `signing_key_config` (Attributes) (see [below for nested schema](#nestedatt--signing_key_config))
 

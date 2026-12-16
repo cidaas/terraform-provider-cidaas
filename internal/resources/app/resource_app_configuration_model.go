@@ -470,6 +470,10 @@ func flattenAppConfiguration(model client.AppConfigurationModel) (appConfigurati
 		})
 		diags.Append(d...)
 		cfg.OwnershipDetails = obj
+	} else {
+		// Typed null: an untyped empty object fails when the state is set (apps without
+		// owner_ship_details, e.g. created outside Terraform, couldn't be read or imported).
+		cfg.OwnershipDetails = types.ObjectNull(ownershipDetailsAttrTypes())
 	}
 	obj, d := specObjectFromClient(model.ClientAuthConfig, clientAuthConfigSpec())
 	diags.Append(d...)

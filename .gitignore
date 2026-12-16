@@ -30,3 +30,5 @@ coverage.out
 # Go
 vendor/
 .golangci.yml
+# Local AI agent notes (never commit)
+AGENTS_LEARNING.md
