@@ -443,8 +443,11 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 		resp.Diagnostics.Append(requiredOnCreate(in)...)
 		return
 	}
-	if !req.Plan.Raw.Equal(req.State.Raw) {
-		resp.Diagnostics.Append(validateInitiateLoginURIOnUpdate(ctx, req.Plan, in.clientType)...)
+	if !resp.Plan.Raw.Equal(req.State.Raw) {
+		// app-srv (v2.18.0, PnD 2454) checks initiate_login_uri on every update it receives, so only a
+		// plan that changes the app is checked. An unchanged app (e.g. right after a `moved` block from
+		// cidaas_app, or an app without the URI that nobody edits) plans without an error.
+		resp.Diagnostics.Append(validateInitiateLoginURIOnUpdate(ctx, resp.Plan, in.clientType)...)
 	}
 	var standard types.String
 	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("oauth_standard"), &standard)...)

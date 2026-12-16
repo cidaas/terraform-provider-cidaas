@@ -701,8 +701,12 @@ func TestAppConfigurationMock_MoveWithoutInitiateLoginURI(t *testing.T) {
 		`  oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`+"\n", "", 1)
 	updatedNoURI := strings.Replace(movedNoURI, `client_name    = "moved-app"`, `client_name    = "moved-app-updated"`, 1)
 
+	updatedWithURI := strings.Replace(movedAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+		`client_name    = "moved-app"`, `client_name    = "moved-app-updated"`, 1)
+
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		TerraformVersionChecks:   moveVersionChecks,
 		Steps: []resource.TestStep{
 			{Config: legacyNoURI},
 			{
@@ -713,6 +717,16 @@ func TestAppConfigurationMock_MoveWithoutInitiateLoginURI(t *testing.T) {
 			{
 				Config:      updatedNoURI,
 				ExpectError: regexp.MustCompile(`Missing required initiate_login_uri for SINGLE_PAGE`),
+			},
+			{
+				// With the URI the same change works.
+				Config: updatedWithURI,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("cidaas_app_configuration.test", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.TestCheckResourceAttr("cidaas_app_configuration.test", "oidc_client_metadata.initiate_login_uri", "https://example.com/login"),
 			},
 		},
 	})

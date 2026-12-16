@@ -983,3 +983,35 @@ func TestAppConfigurationMock_AppWithoutOwnershipDetails(t *testing.T) {
 		},
 	})
 }
+
+// TestAppConfigurationMock_ExistingAppWithoutInitiateLoginURI: an existing web app without
+// initiate_login_uri (e.g. created before app-srv v2.18.0) keeps planning cleanly while nothing
+// changes; only a plan that changes the app requires the URI (PnD 2454).
+func TestAppConfigurationMock_ExistingAppWithoutInitiateLoginURI(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	cfg := mockAppConfigurationConfig(server.URL, "SINGLE_PAGE", `["openid"]`, "")
+	withoutURI := strings.Replace(cfg, `oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`, "", 1)
+	if withoutURI == cfg {
+		t.Fatal("test config is expected to set initiate_login_uri")
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				// The URI is removed outside Terraform; the config no longer sets it either.
+				PreConfig: func() {
+					m.mu.Lock()
+					delete(m.apps["client-1"], "oidc_client_metadata")
+					m.mu.Unlock()
+				},
+				Config:   withoutURI,
+				PlanOnly: true, // no change: no error, empty plan
+			},
+			{
+				Config:      strings.Replace(withoutURI, `client_name = "payload-app"`, `client_name = "payload-app-2"`, 1),
+				ExpectError: regexp.MustCompile(`Missing required initiate_login_uri for SINGLE_PAGE`),
+			},
+		},
+	})
+}

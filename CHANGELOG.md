@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The first plan after the move needs a refresh: with `-refresh=false` it stops with `Refresh required after moving from cidaas_app` instead of planning a guessed update.
   - See "Migrate with a `moved` block" in the v3 to v4 migration guide and `examples/resources/cidaas_app_configuration/moved_from_app.tf`.
 
+### Changed
+
+- **`cidaas_app_configuration`: `oidc_client_metadata.initiate_login_uri` is checked at plan time** (app-srv v2.18.0, PnD 2454). Web apps (`SINGLE_PAGE`, `REGULAR_WEB`, `THIRD_PARTY`) need it on create and on every update, native apps when `allowed_scopes` contains `cidaas:invite`. A missing URI fails at `terraform plan` instead of APP10015 at apply. Apps that don't change (e.g. right after a `moved` block) are not checked.
+
 ### Fixed
 
 - **`cidaas_app_configuration.client_secret` is the app's current secret** ([#2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). It now follows app-srv's rule: the newest secret that hasn't expired (by `client_secret_issued_at`), instead of the last entry of `client_secrets`. Before, an app could show an expired secret, or the legacy secret that the v1 to v3 migration appended with an older issue date. This is the same value `cidaas_app` shows, so a `moved` block keeps it. Apps with one secret, or with a normal rotation, are unchanged; for the others the next refresh shows the correct secret. `client_secrets` is unchanged.
