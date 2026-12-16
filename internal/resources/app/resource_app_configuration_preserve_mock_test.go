@@ -67,6 +67,7 @@ resource "cidaas_app_configuration" "test" {
     company_website = "https://example.com"
   }
   client_auth_config = { token_endpoint_auth_method = "none" }
+  oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }
   scopes = {
     allowed_scopes = %s
   }

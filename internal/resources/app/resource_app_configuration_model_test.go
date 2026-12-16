@@ -395,3 +395,47 @@ func TestFillUnknownFromApp(t *testing.T) {
 		t.Fatalf("plan after fill: %+v", plan)
 	}
 }
+
+// TestFlattenWithoutOwnershipDetails: an app without owner_ship_details (e.g. created outside
+// Terraform) flattens to a typed null, so the state can be set (Read / import work).
+func TestFlattenWithoutOwnershipDetails(t *testing.T) {
+	cfg, diags := flattenAppConfiguration(client.AppConfigurationModel{
+		ClientID: "app-1", ClientName: "No Owner", ClientType: "NON_INTERACTIVE",
+	})
+	if diags.HasError() {
+		t.Fatalf("flatten: %v", diags)
+	}
+	if !cfg.OwnershipDetails.IsNull() {
+		t.Fatalf("ownership_details = %v, want null", cfg.OwnershipDetails)
+	}
+	// An untyped empty object is also "null", but has no attribute types and can't be set in state.
+	got := cfg.OwnershipDetails.AttributeTypes(context.Background())
+	if len(got) != len(ownershipDetailsAttrTypes()) {
+		t.Fatalf("ownership_details must be a typed null, attribute types = %v", got)
+	}
+}
+
+// TestFlattenHidesCibaForPublicClient: a public client can't have CIBA in app-srv; a stored value is
+// the legacy default and is not shown. Confidential clients keep it (#2655).
+func TestFlattenHidesCibaForPublicClient(t *testing.T) {
+	poll := &client.CibaConfig{BackchannelTokenDeliveryMode: "poll"}
+	for _, tc := range []struct {
+		method   string
+		wantNull bool
+	}{{"none", true}, {"client_secret_post", false}} {
+		cfg, diags := flattenAppConfiguration(client.AppConfigurationModel{
+			ClientID: "c1", ClientName: "n", ClientType: "SINGLE_PAGE",
+			ClientAuthConfig: &client.AuthConfig{TokenEndpointAuthMethod: tc.method},
+			CibaConfig:       poll,
+		})
+		if diags.HasError() {
+			t.Fatalf("%s: flatten: %v", tc.method, diags)
+		}
+		if cfg.CibaConfig.IsNull() != tc.wantNull {
+			t.Fatalf("%s: ciba_config null = %v, want %v", tc.method, cfg.CibaConfig.IsNull(), tc.wantNull)
+		}
+		if len(cfg.CibaConfig.AttributeTypes(context.Background())) == 0 {
+			t.Fatalf("%s: ciba_config must be typed", tc.method)
+		}
+	}
+}

@@ -264,3 +264,69 @@ func TestMergeAppConfigurationKeepsUnknownMap(t *testing.T) {
 		t.Fatalf("application_meta_data = %v", body["application_meta_data"])
 	}
 }
+
+// TestMergeDropsLeftoverCiba: the legacy API gives every app backchannel_token_delivery_mode poll
+// (app-model appv1.NewAppAccessor); app-srv rejects any CIBA setting on a public client (#2655).
+func TestMergeDropsLeftoverCiba(t *testing.T) {
+	t.Parallel()
+	legacyDefault := map[string]any{"backchannel_token_delivery_mode": "poll"}
+	realCiba := map[string]any{"backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "https://app.example.com/ciba"}
+	method := func(m string) *AuthConfig { return &AuthConfig{TokenEndpointAuthMethod: m} }
+	cases := []struct {
+		name     string
+		stored   map[string]any
+		desired  AppConfigurationModel
+		wantCiba bool
+	}{
+		{"public: leftover default removed", legacyDefault, AppConfigurationModel{ClientAuthConfig: method("none")}, false},
+		{"public: any stored CIBA removed", realCiba, AppConfigurationModel{ClientAuthConfig: method("none")}, false},
+		{"public via stored method (desired has none)", legacyDefault, AppConfigurationModel{}, false},
+		{"confidential, plan has none: legacy default removed", legacyDefault, AppConfigurationModel{ClientAuthConfig: method("client_secret_post")}, false},
+		{"confidential, plan has none: real CIBA kept (merge:keep)", realCiba, AppConfigurationModel{ClientAuthConfig: method("client_secret_post")}, true},
+		{"confidential, plan has the default: sent", legacyDefault, AppConfigurationModel{
+			ClientAuthConfig: method("client_secret_post"), CibaConfig: &CibaConfig{BackchannelTokenDeliveryMode: "poll"},
+		}, true},
+		{"confidential, ciba not read yet (KeepStored): kept", legacyDefault, AppConfigurationModel{
+			ClientAuthConfig: method("client_secret_post"), KeepStored: []string{"ciba_config.backchannel_token_delivery_mode"},
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := map[string]any{"client_id": "c1", "ciba_config": tc.stored}
+			if tc.name == "public via stored method (desired has none)" {
+				stored["client_auth_config"] = map[string]any{"token_endpoint_auth_method": "none"}
+			}
+			out, err := mergeAppConfiguration(stored, tc.desired)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, has := out["ciba_config"]; has != tc.wantCiba {
+				t.Fatalf("ciba_config in PUT body = %v, want present=%v (body %v)", out["ciba_config"], tc.wantCiba, out)
+			}
+		})
+	}
+}
+
+func TestIsLegacyCibaDefault(t *testing.T) {
+	t.Parallel()
+	yes := []any{
+		map[string]any{"backchannel_token_delivery_mode": "poll"},
+		map[string]any{"backchannel_token_delivery_mode": "poll", "backchannel_client_notification_endpoint": ""},
+	}
+	no := []any{
+		nil, "poll", map[string]any{},
+		map[string]any{"backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "https://x"},
+		map[string]any{"backchannel_token_delivery_mode": "poll", "backchannel_authentication_request_signing_alg": "RS256"},
+		map[string]any{"backchannel_token_delivery_mode": "poll", "backchannel_user_code_parameter": false},
+	}
+	for _, v := range yes {
+		if !IsLegacyCibaDefault(v) {
+			t.Errorf("IsLegacyCibaDefault(%v) = false, want true", v)
+		}
+	}
+	for _, v := range no {
+		if IsLegacyCibaDefault(v) {
+			t.Errorf("IsLegacyCibaDefault(%v) = true, want false", v)
+		}
+	}
+}

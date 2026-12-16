@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.6]
+
+### Added
+
+- **`cidaas_app_configuration`: migrate from `cidaas_app` with a `moved` block** ([#2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). Needs Terraform 1.8+ and a v4 tenant.
+  - `moved { from = cidaas_app.x  to = cidaas_app_configuration.x }` hands the app over without `terraform state rm` / `terraform import`. Only `client_id` is carried over; the rest, including `client_secret`, `hosted_pages_layout_id` and `user_setup_id`, is read from app-srv. When the configuration matches the app, the plan is empty, and the app is never deleted, created again or rotated.
+  - If the app doesn't exist in app-srv (deleted, or the provider points at another tenant), the plan after the move fails with `App moved from cidaas_app not found` instead of creating a new app. Resources that were not moved keep the current behaviour (an app deleted outside Terraform is created again).
+  - The first plan after the move needs a refresh: with `-refresh=false` it stops with `Refresh required after moving from cidaas_app` instead of planning a guessed update.
+  - See "Migrate with a `moved` block" in the v3 to v4 migration guide and `examples/resources/cidaas_app_configuration/moved_from_app.tf`.
+
+### Changed
+
+- **`cidaas_app_configuration`: `oidc_client_metadata.initiate_login_uri` is checked at plan time** (app-srv v2.18.0, PnD 2454). Web apps (`SINGLE_PAGE`, `REGULAR_WEB`, `THIRD_PARTY`) need it on create and on every update, native apps when `allowed_scopes` contains `cidaas:invite`. A missing URI fails at `terraform plan` instead of APP10015 at apply. Apps that don't change (e.g. right after a `moved` block) are not checked.
+
+### Fixed
+
+- **`cidaas_app_configuration.client_secret` is the app's current secret** ([#2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). It now follows app-srv's rule: the newest secret that hasn't expired (by `client_secret_issued_at`), instead of the last entry of `client_secrets`. Before, an app could show an expired secret, or the legacy secret that the v1 to v3 migration appended with an older issue date. This is the same value `cidaas_app` shows, so a `moved` block keeps it. Apps with one secret, or with a normal rotation, are unchanged; for the others the next refresh shows the correct secret. `client_secrets` is unchanged.
+- **`cidaas_app_configuration`: apps without ownership details can be read and imported.** An app without `owner_ship_details` in app-srv (e.g. created outside Terraform) made refresh and `terraform import` fail with a "Value Conversion Error" on `ownership_details`. `ownership_details` is now null in state; it is required in the configuration, so the next plan shows an in-place update that sets it.
+- **`cidaas_app_configuration`: public clients with the legacy CIBA default can be moved, imported and updated** ([#2655](https://gitlab.widas.de/cidaas-v2/framework/issues/-/work_items/2655)). Apps created through the legacy API (e.g. with `cidaas_app`) get `ciba_config.backchannel_token_delivery_mode = "poll"` from app-srv, also public clients (`token_endpoint_auth_method = "none"`). app-srv rejects any CIBA setting on a public client, so the plan failed ("CIBA requires a confidential client"), and an update would fail with APP10015. For a public client `ciba_config` is now null in state, and the update removes the leftover from the app. A `ciba_config` set in the configuration of a public client still fails at plan, and confidential clients are unchanged.
+
 ## [4.1.5]
 
 ### Added
@@ -19,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`cidaas_registration_field`: `terraform apply` reset the group flag (`is_group`) of the field.** The provider sent `"is_group": false` on every create and update, and fieldsetup-srv stores the whole payload, so a field marked as a group outside Terraform (Admin UI, or SYSTEM groups seeded by cidaas such as `address`) lost the flag. The provider now reads the field before writing it and sends the stored `is_group` back unchanged; for a new field it is not sent. `is_group` is still not configurable in Terraform.
 - **`cidaas_registration_field` docs and examples:** removed `is_group` ([GitHub #24](https://github.com/cidaas/terraform-provider-cidaas/issues/24)). The attribute was removed from the resource in 3.5.5, but the resource page and the examples (`resource.tf`, `text.tf`, `number.tf`, `date.tf`, `checkbox.tf`, `consent.tf`, `select_multiselect_radio.tf`, `registration_group.tf`) still set it, so copying them failed with `An argument named "is_group" is not expected here`.
 - **`cidaas_registration_field`: `field_definition.regexes` composes a much smaller regex.** The AND-merged `regex` for length, contains and charset rules no longer lists every combination of total length and letter position. Matching is unchanged. The composed `regex` is now shorter, so an existing configuration using `regexes` shows a change on `field_definition.regex` in the next plan. Apply it once to update the stored value.
+- **`cidaas_app_configuration.identity_providers.providers`: `Duplicate List Value` error at `terraform plan` when multiple `provider_id` values are unknown.** References to not-yet-created providers (e.g. `cidaas_federation_provider.*.id`) were treated as duplicates by `listvalidator.UniqueValues()`. The validator now checks only known `provider_id` values for duplicates.
 
 ## [4.1.4]
 

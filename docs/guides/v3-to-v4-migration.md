@@ -28,7 +28,7 @@ Provider 4.x is **Trustdesk-first**, not dual-platform compatibility for staying
 
 | Category                  | Old Resource (v3 / Legacy)                              | New Resource (v4 / Standardized)                                                             | Migration Notes                                                                                                                                                                                    |
 | :------------------------ | :------------------------------------------------------ | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Applications**          | `cidaas_app`                                            | `cidaas_app_configuration`                                                                   | Deprecated in v4. Migrate to `cidaas_app_configuration` for native `/app-srv/apps` app management.                                                                                                 |
+| **Applications**          | `cidaas_app`                                            | `cidaas_app_configuration`                                                                   | Deprecated in v4. Migrate to `cidaas_app_configuration` for native `/app-srv/apps` app management, with a `moved` block (Terraform 1.8+, see below). |
 | **Hosted Pages**          | `cidaas_hosted_page`                                    | `cidaas_hosted_page`                                                                         | Still exists on v3 and v4. Reserved system groups (`default`, `admin`) are protected against API deletion.                                                                                         |
 | **Hosted page layout, theme & translations** | N/A                                                     | `cidaas_hosted_page_layout`<br>`cidaas_theme`<br>`cidaas_translations`                       | Additional v4-only resources. They do not replace `cidaas_hosted_page`. Apps reference a layout via `hosted_pages_layout_id`.                                                                      |
 | **Identity Providers**    | `cidaas_social_provider`<br>`cidaas_custom_provider`    | `cidaas_federation_provider`                                                                 | Deprecated but still available on 3.x/4.x. Prefer `cidaas_federation_provider` on v4 (`OAUTH2`, `OPENID_CONNECT`, `SAML`, `LDAP`).                                                               |
@@ -163,6 +163,10 @@ resource "cidaas_app_configuration" "v4_full_app" {
     post_logout_redirect_uris = ["https://example.com/post-logout"]
   }
 
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
+  }
+
   token_lifetimes = {
     access_token_lifetime_in_seconds  = 86400
     id_token_lifetime_in_seconds      = 86400
@@ -195,6 +199,73 @@ resource "cidaas_app_configuration" "v4_full_app" {
   }
 }
 ```
+
+### Migrate with a `moved` block (recommended)
+
+An app managed by `cidaas_app` can be handed over to `cidaas_app_configuration` with a `moved` block. Terraform then manages the **same app**: the `client_id`, the client secret and all settings stay as they are. There is no `terraform state rm` / `terraform import`, and the app is never deleted or created again.
+
+**Prerequisites**
+
+- Terraform **1.8** or later (moving between resource types needs it).
+- A provider version that supports the move (see the CHANGELOG) with `cidaas_version = "4.x"`.
+- The provider points at the **same tenant** (`base_url`) as the `cidaas_app` state.
+
+**Steps**
+
+1. Replace the `cidaas_app` block with a `cidaas_app_configuration` block, using the mapping table above. Keep the resource name, or use the new one in the `moved` block.
+2. Add `lifecycle { prevent_destroy = true }` while you migrate. Terraform then refuses any plan that would delete the app.
+3. Add the `moved` block:
+
+   ```hcl
+   moved {
+     from = cidaas_app.sample
+     to   = cidaas_app_configuration.sample
+   }
+   ```
+
+4. Run `terraform plan`. It must show `cidaas_app.sample has moved to cidaas_app_configuration.sample` and **no changes**. If it shows an update, the new block doesn't match the app yet: adjust the HCL until the plan is empty.
+5. Run `terraform apply`. Only the Terraform state changes; nothing is sent to cidaas.
+6. Optionally remove the `moved` block later (keep it while other workspaces or modules may still have the old address).
+
+`count` and `for_each` resources move with one `moved` block for the whole resource.
+
+**How it works**
+
+Only `client_id` is carried over from the `cidaas_app` state. Terraform then reads the full app from cidaas (`GET /app-srv/apps/{client_id}`), including `client_secret`, `hosted_pages_layout_id`, `user_setup_id` and the identity providers, and compares it with your configuration. References such as `hosted_pages_layout_id = cidaas_hosted_page_layout.example.id` are resolved by Terraform as usual.
+
+**Client secret**
+
+- Leave `client_secret` out of the new block (or set the same value). The current secret is read from cidaas; nothing is generated or rotated.
+- Remove `client_secret_wo` and `client_secret_wo_version`; they don't exist on `cidaas_app_configuration`, which stores `client_secret` in the state. Protect your state backend accordingly.
+- Don't change `client_auth_config.token_endpoint_auth_method` in the same apply as the move. Do it in a separate apply afterwards.
+
+**Caveats**
+
+- **A refresh is required.** Don't run the first plan after the move with `-refresh=false`: the state holds only `client_id` until the app is read, so the plan stops with `Refresh required after moving from cidaas_app`. Run it once with a refresh; after that `-refresh=false` works as usual.
+- `hosted_page_group` (a group **name** on `cidaas_app`) becomes `hosted_pages_layout_id` (a layout **ID**). Reference the `cidaas_hosted_page_layout` whose ID cidaas stores for the app; otherwise the plan shows an in-place update.
+- Resources the app references that move to new types (for example `cidaas_social_provider` → `cidaas_federation_provider`) need their own migration. Their IDs on the app stay the same.
+- Legacy-only attributes (for example `client_secret_wo`, the group fields) must be removed from the configuration; see the mapping table.
+- **The app must exist.** If cidaas has no app with that `client_id` (deleted, or the provider points at another tenant), the plan fails with `App moved from cidaas_app not found` instead of creating a new app. Check `base_url` and the app, or remove the `moved` block.
+- Any later difference between the configuration and the app is an **in-place update** of the same app, never a replacement.
+- **CIBA on public clients.** cidaas gives every app created through the legacy API the CIBA setting `backchannel_token_delivery_mode = "poll"`, also public clients (`token_endpoint_auth_method = "none"`), although CIBA needs a confidential client. `cidaas_app_configuration` doesn't show this leftover for a public client, and the next update removes it from the app. Nothing to do in the configuration.
+- **`initiate_login_uri` for web apps.** From app-srv v2.18.0, web apps (`SINGLE_PAGE`, `REGULAR_WEB`, `THIRD_PARTY`) need `oidc_client_metadata.initiate_login_uri` on every update (native apps when `allowed_scopes` contains `cidaas:invite`). Most legacy apps don't have it. The move itself still plans without changes, but the first change after it fails at plan with `Missing required initiate_login_uri` until you add the URI.
+- **Apps without `enabled`.** Apps created through the legacy API on a v4 tenant can be stored without `enabled`, and cidaas then rejects their logins (`invalid_client: unknown client`). This is not caused by the move. Set `enabled = true` in `cidaas_app_configuration`; the next apply stores it.
+
+**Rollback**
+
+- Before `terraform apply`: remove the `moved` block and restore the `cidaas_app` block.
+- After `terraform apply`: run `terraform state rm cidaas_app_configuration.sample` and import the app again under the address you want. The move itself never changes the app in cidaas.
+
+**Terraform older than 1.8**
+
+Move the app by hand instead:
+
+```shell
+terraform state rm cidaas_app.sample
+terraform import cidaas_app_configuration.sample <client_id>
+```
+
+Or, with Terraform 1.5+, use an `import` block (`to = cidaas_app_configuration.sample`, `id = "<client_id>"`) after removing the old resource from the state.
 
 ---
 
