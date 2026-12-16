@@ -460,6 +460,10 @@ func (s *AppConfigurationService) Update(ctx context.Context, clientID string, m
 		}
 		for _, secretID := range secretIDs {
 			if delErr := s.DeleteSecret(ctx, clientID, secretID); delErr != nil {
+				if removedSecrets > 0 {
+					return nil, fmt.Errorf("remove client secret %s for public client (%d of %d secret(s) already removed): %w",
+						secretID, removedSecrets, len(secretIDs), delErr)
+				}
 				return nil, fmt.Errorf("remove client secret %s for public client: %w", secretID, delErr)
 			}
 			removedSecrets++
