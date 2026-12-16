@@ -219,11 +219,18 @@ func (r *ConsentResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 
 	if !isAvailable {
-		tflog.Error(ctx, "consent not found in consent group", util.H{
+		// The consent was deleted outside Terraform (Admin UI, DB restore, other tenant). Remove it
+		// from state so the plan creates it again, instead of aborting the whole run. An invalid
+		// consent_group_id is still an error (HTTP 204 above), so a wrong tenant is not hidden.
+		tflog.Warn(ctx, "consent not found in consent group, removing from state", util.H{
 			"consent_name":     state.Name.ValueString(),
 			"consent_group_id": state.ConsentGroupID.ValueString(),
 		})
-		resp.Diagnostics.AddError("Consent not found", fmt.Sprintf("consent %s not found for the provided consent_group_id %s", state.Name.String(), state.ConsentGroupID.String()))
+		resp.State.RemoveResource(ctx)
+		resp.Diagnostics.AddWarning(
+			"Consent not found, will be re-created",
+			fmt.Sprintf("consent %s no longer exists in consent_group_id %s and is removed from the state. Terraform plans to create it again. Consent versions of it are re-created as well.", state.Name.String(), state.ConsentGroupID.String()),
+		)
 		return
 	}
 
