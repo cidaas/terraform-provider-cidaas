@@ -262,7 +262,7 @@ func (r *hostedPageResource) Create(ctx context.Context, req resource.CreateRequ
 	}
 
 	groupID := strings.ToLower(plan.HostedPageGroupName.ValueString())
-	if groupID == "default" || groupID == "admin" {
+	if groupID == "admin" {
 		tflog.Warn(ctx, "rejecting creation of reserved system hosted page group", util.H{
 			"hosted_page_group_name": groupID,
 		})
@@ -409,7 +409,7 @@ func (r *hostedPageResource) Update(ctx context.Context, req resource.UpdateRequ
 	}
 
 	groupID := strings.ToLower(plan.HostedPageGroupName.ValueString())
-	if groupID == "default" || groupID == "admin" {
+	if groupID == "admin" {
 		tflog.Warn(ctx, "rejecting update of reserved system hosted page group", util.H{
 			"hosted_page_group_name": groupID,
 		})

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.8]
+
+### Fixed
+
+- **`cidaas_group_verification_filter`: `match_condition` accepts only `and` or `or`.** The API stores and returns these values in lower case, so a configured `"OR"` was planned as `"OR"` but read back as `"or"`, and apply failed with `Provider produced inconsistent result after apply`. Use `match_condition = "or"` / `"and"` (top level and in `role_filter`). The docs and example are updated.
+- **`cidaas_hosted_page`: the `default` hosted page group can be managed again.** Create and update rejected `hosted_page_group_name = "default"` as a reserved system group. Only `admin` stays blocked there. Delete still does not call the API for `default` or `admin` and only removes them from state.
+
 ## [4.1.7]
 
 ### Fixed
