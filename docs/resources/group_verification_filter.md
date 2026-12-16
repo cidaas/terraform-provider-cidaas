@@ -27,14 +27,14 @@ resource "cidaas_user_groups" "sample" {
 resource "cidaas_group_verification_filter" "sample" {
   id              = "sample_verification_filter"
   description     = "Filter verifying user group and role access"
-  match_condition = "OR"
+  match_condition = "or"
 
   filters {
     group_id = "CIDAAS_ADMINS"
 
     role_filter {
       roles           = ["ADMIN"]
-      match_condition = "OR"
+      match_condition = "or"
     }
   }
 
@@ -51,7 +51,7 @@ resource "cidaas_group_verification_filter" "sample" {
 
 - `description` (String) Description of the functionality this group verification filter restricts (max 600 characters).
 - `id` (String) Client-chosen filter id sent to group-srv (`POST /verifications/requests`). Must match `[a-zA-Z0-9_-]+`. Stored lowercase; changing this value replaces the resource.
-- `match_condition` (String) Match condition for top-level filters. Must be either `AND` or `OR`.
+- `match_condition` (String) Match condition for top-level filters. Must be either `and` or `or`.
 
 ### Optional
 
@@ -76,5 +76,5 @@ Optional:
 
 Optional:
 
-- `match_condition` (String) Match condition for roles (`AND` or `OR`).
+- `match_condition` (String) Match condition for roles (`and` or `or`).
 - `roles` (List of String) List of role names to verify.
