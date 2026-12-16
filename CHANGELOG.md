@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.9]
+
+### Fixed
+
+- **`cidaas_app_configuration`: switching to `token_endpoint_auth_method = "none"` removes existing client secrets.** app-srv rejects a public client that still has `client_secrets` (`APP10015`), so the update failed. The provider now deletes the app's secrets before the update and shows a warning with the number of removed secrets. If a deletion fails partway, the error reports how many secrets were already removed.
+
 ## [4.1.8]
 
 ### Fixed
