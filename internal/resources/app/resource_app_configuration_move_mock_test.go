@@ -99,6 +99,9 @@ func legacyToV3(id string, l map[string]any) map[string]any {
 			redirects[k] = v
 		}
 	}
+	if u, _ := l["initiate_login_uri"].(string); u != "" {
+		v3["oidc_client_metadata"] = map[string]any{"initiate_login_uri": u}
+	}
 	if len(redirects) > 0 {
 		v3["redirect_uris"] = redirects
 	}
@@ -144,6 +147,7 @@ resource "cidaas_app" "test" {
   response_types             = ["code"]
   grant_types                = %s
   token_endpoint_auth_method = %q
+  initiate_login_uri         = "https://example.com/login"
   %s
 }
 `, baseURL, clientType, grants, method, extra)
@@ -173,6 +177,7 @@ resource "cidaas_app_configuration" "test" {
     company_website = "https://example.com"
   }
   scopes = { allowed_scopes = ["openid"] }
+  oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }
   %s
 }
 

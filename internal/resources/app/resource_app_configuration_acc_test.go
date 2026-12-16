@@ -215,6 +215,10 @@ resource "cidaas_app_configuration" "test" {
     allowed_logout_urls = ["https://example.com"]
   }
 
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
+  }
+
   ownership_details = {
     company_name    = "Terraform Acc Test Corp"
     company_address = "1 Test Way"
@@ -377,6 +381,10 @@ resource "cidaas_app_configuration" "test" {
     allowed_logout_urls = ["https://example.com"]
   }
 
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
+  }
+
   ownership_details = {
     company_name    = "Terraform Acc Test Corp"
     company_address = "1 Test Way"
@@ -520,6 +528,7 @@ resource "cidaas_app" "test" {
   allowed_scopes      = ["openid"]
   response_types      = ["code"]
   grant_types         = ["authorization_code"]
+  initiate_login_uri  = "https://example.com/login"
   %s
 }
 `, acctest.ProviderConfig(), name, extra)
@@ -555,6 +564,10 @@ resource "cidaas_app_configuration" "test" {
   redirect_uris = {
     redirect_uris       = ["https://example.com/callback"]
     allowed_logout_urls = ["https://example.com"]
+  }
+
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
   }
 
   ownership_details = {
@@ -738,6 +751,7 @@ resource "cidaas_app" "test" {
   grant_types                   = ["authorization_code", "refresh_token"]
   token_endpoint_auth_method    = "client_secret_post"
   client_secret                 = %q
+  initiate_login_uri            = "https://example.com/login"
 }
 `, acctest.ProviderConfig(), name, secret)
 
@@ -757,6 +771,10 @@ resource "cidaas_app_configuration" "test" {
   redirect_uris = {
     redirect_uris       = ["https://example.com/callback"]
     allowed_logout_urls = ["https://example.com"]
+  }
+
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
   }
 
   ownership_details = {
@@ -877,6 +895,7 @@ resource "cidaas_app" "test" {
   response_types             = ["code"]
   grant_types                = ["authorization_code", "refresh_token"]
   token_endpoint_auth_method = "client_secret_post"
+  initiate_login_uri         = "https://example.com/login"
 }
 `, name)
 
@@ -898,6 +917,9 @@ resource "cidaas_app_configuration" "test" {
   redirect_uris = {
     redirect_uris       = ["https://example.com/callback"]
     allowed_logout_urls = ["https://example.com"]
+  }
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
   }
   ownership_details = {
     company_name    = "Terraform Acc Test Corp"

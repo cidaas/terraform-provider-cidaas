@@ -355,6 +355,7 @@ func requiredAttrsFor(clientType, extra string) string {
 			{"response_types", `response_types = ["code"]`},
 			{"redirect_uris", `redirect_uris = { redirect_uris = ["https://example.com/cb"] }`},
 			{"client_auth_config", `client_auth_config = { token_endpoint_auth_method = "client_secret_post" }`},
+			{"oidc_client_metadata", `oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`},
 		}
 	default:
 		attrs = [][2]string{
@@ -362,6 +363,7 @@ func requiredAttrsFor(clientType, extra string) string {
 			{"response_types", `response_types = ["code"]`},
 			{"redirect_uris", `redirect_uris = { redirect_uris = ["https://example.com/cb"] }`},
 			{"client_auth_config", `client_auth_config = { token_endpoint_auth_method = "none" }`},
+			{"oidc_client_metadata", `oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`},
 		}
 	}
 	var out []string
@@ -374,10 +376,11 @@ func requiredAttrsFor(clientType, extra string) string {
 }
 
 // spaRequiredAttrs are the attributes app-srv requires for a new SINGLE_PAGE app.
-const spaRequiredAttrs = `grant_types        = ["authorization_code"]
-  response_types     = ["code"]
-  redirect_uris      = { redirect_uris = ["https://example.com/cb"] }
-  client_auth_config = { token_endpoint_auth_method = "none" }`
+const spaRequiredAttrs = `grant_types          = ["authorization_code"]
+  response_types       = ["code"]
+  redirect_uris        = { redirect_uris = ["https://example.com/cb"] }
+  client_auth_config   = { token_endpoint_auth_method = "none" }
+  oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`
 
 func mockAppConfigurationConfig(baseURL, clientType, scopes, payload string) string {
 	return fmt.Sprintf(`
@@ -877,7 +880,7 @@ resource "cidaas_app_configuration" "test" {
 		Steps: []resource.TestStep{
 			{
 				Config:      bare(""),
-				ExpectError: regexp.MustCompile(`(?s)redirect_uris\.redirect_uris.*client_auth_config.*grant_types.*response_types`),
+				ExpectError: regexp.MustCompile(`(?s)redirect_uris\.redirect_uris.*client_auth_config.*initiate_login_uri.*grant_types.*response_types`),
 			},
 			{
 				Config:      bare(`grant_types = ["refresh_token"]`),

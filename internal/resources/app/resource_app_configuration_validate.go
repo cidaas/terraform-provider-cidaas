@@ -49,6 +49,12 @@ var clientAuthRequiredClientTypes = []string{
 	"SINGLE_PAGE", "REGULAR_WEB", "THIRD_PARTY", "DESKTOP", "ANDROID", "IOS", "WINDOWS_MOBILE", "HYBRID_APP", "MOBILE",
 }
 
+// webClientTypes always require initiate_login_uri (app-srv v2.18.0, PnD 2454).
+var webClientTypes = []string{"SINGLE_PAGE", "REGULAR_WEB", "THIRD_PARTY"}
+
+// nativeClientTypes require initiate_login_uri when allowed_scopes contains cidaas:invite.
+var nativeClientTypes = []string{"NATIVE", "MOBILE", "IOS", "ANDROID", "WINDOWS_MOBILE", "DESKTOP", "HYBRID_APP"}
+
 // appRuleInput holds the configuration values the rules look at. A nil slice / empty string
 // means "not set or unknown"; set is true only when the value is known and configured.
 type appRuleInput struct {
@@ -70,6 +76,9 @@ type appRuleInput struct {
 
 	requirePKCE    bool
 	requirePKCESet bool
+
+	initiateLoginURISet   bool
+	initiateLoginURIBlank bool
 }
 
 // knownStrings returns the elements of a known, non-null list and true; otherwise nil, false.
@@ -91,10 +100,10 @@ func readAppRuleInput(ctx context.Context, cfg tfsdk.Config) (appRuleInput, diag
 	var diags diag.Diagnostics
 	var in appRuleInput
 	var (
-		clientType                 types.String
-		grantTypes, responseTypes  types.List
-		redirects, scopes, authCfg types.Object
-		pkce                       types.Object
+		clientType                           types.String
+		grantTypes, responseTypes            types.List
+		redirects, scopes, authCfg, oidcMeta types.Object
+		pkce                                 types.Object
 	)
 	diags.Append(cfg.GetAttribute(ctx, path.Root("client_type"), &clientType)...)
 	diags.Append(cfg.GetAttribute(ctx, path.Root("grant_types"), &grantTypes)...)
@@ -103,6 +112,7 @@ func readAppRuleInput(ctx context.Context, cfg tfsdk.Config) (appRuleInput, diag
 	diags.Append(cfg.GetAttribute(ctx, path.Root("scopes"), &scopes)...)
 	diags.Append(cfg.GetAttribute(ctx, path.Root("client_auth_config"), &authCfg)...)
 	diags.Append(cfg.GetAttribute(ctx, path.Root("pkce"), &pkce)...)
+	diags.Append(cfg.GetAttribute(ctx, path.Root("oidc_client_metadata"), &oidcMeta)...)
 	if diags.HasError() || clientType.IsNull() || clientType.IsUnknown() {
 		return in, diags
 	}
@@ -147,6 +157,22 @@ func readAppRuleInput(ctx context.Context, cfg tfsdk.Config) (appRuleInput, diag
 			in.requirePKCE, in.requirePKCESet = b.ValueBool(), true
 		}
 	}
+	switch {
+	case oidcMeta.IsUnknown():
+		in.initiateLoginURISet = true
+	case !oidcMeta.IsNull():
+		if s, ok := oidcMeta.Attributes()["initiate_login_uri"].(types.String); ok {
+			if s.IsUnknown() {
+				in.initiateLoginURISet = true
+			} else if !s.IsNull() {
+				if strings.TrimSpace(s.ValueString()) != "" {
+					in.initiateLoginURISet = true
+				} else {
+					in.initiateLoginURIBlank = true
+				}
+			}
+		}
+	}
 	return in, diags
 }
 
@@ -155,10 +181,11 @@ func addRuleError(diags *diag.Diagnostics, p path.Path, summary, detail string) 
 }
 
 var (
-	grantTypesPath    = path.Root("grant_types")
-	responseTypesPath = path.Root("response_types")
-	authMethodPath    = path.Root("client_auth_config").AtName("token_endpoint_auth_method")
-	redirectURIsPath  = path.Root("redirect_uris").AtName("redirect_uris")
+	grantTypesPath       = path.Root("grant_types")
+	responseTypesPath    = path.Root("response_types")
+	authMethodPath       = path.Root("client_auth_config").AtName("token_endpoint_auth_method")
+	redirectURIsPath     = path.Root("redirect_uris").AtName("redirect_uris")
+	initiateLoginURIPath = path.Root("oidc_client_metadata").AtName("initiate_login_uri")
 )
 
 func (in appRuleInput) hasGrant(g string) bool    { return slices.Contains(in.grantTypes, g) }
@@ -186,6 +213,9 @@ func validateAppRules(in appRuleInput) diag.Diagnostics {
 	validateFlowRules(in, &diags)
 	validateRedirectRules(in, &diags)
 	validateScopeRules(in, &diags)
+	if in.initiateLoginURIBlank {
+		validateInitiateLoginURI(in, true, &diags)
+	}
 	return diags
 }
 
@@ -328,6 +358,7 @@ func requiredOnCreate(in appRuleInput) diag.Diagnostics {
 	if slices.Contains(clientAuthRequiredClientTypes, ct) && !in.authMethodSet {
 		missing(path.Root("client_auth_config"), "`client_auth_config.token_endpoint_auth_method`")
 	}
+	validateInitiateLoginURI(in, true, &diags)
 	diags.Append(oauth21Violations(in)...)
 	switch ct {
 	case "SINGLE_PAGE":
@@ -412,6 +443,7 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 		resp.Diagnostics.Append(requiredOnCreate(in)...)
 		return
 	}
+	resp.Diagnostics.Append(validateInitiateLoginURIOnUpdate(ctx, req.Plan, in.clientType)...)
 	var standard types.String
 	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("oauth_standard"), &standard)...)
 	if standard.ValueString() == "OAuth2.1" {
@@ -419,8 +451,53 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 	}
 }
 
+func validateInitiateLoginURI(in appRuleInput, require bool, diags *diag.Diagnostics) {
+	if !require || in.initiateLoginURISet {
+		return
+	}
+	if slices.Contains(webClientTypes, in.clientType) {
+		addRuleError(diags, initiateLoginURIPath, "Missing required initiate_login_uri for "+in.clientType,
+			fmt.Sprintf("`oidc_client_metadata.initiate_login_uri` is required by cidaas for client_type %s.", in.clientType))
+		return
+	}
+	if slices.Contains(nativeClientTypes, in.clientType) && slices.Contains(in.allowedScopes, "cidaas:invite") {
+		addRuleError(diags, initiateLoginURIPath, "Missing required initiate_login_uri for cidaas:invite",
+			"`oidc_client_metadata.initiate_login_uri` is required by cidaas when `allowed_scopes` contains \"cidaas:invite\".")
+	}
+}
+
+func validateInitiateLoginURIOnUpdate(ctx context.Context, plan tfsdk.Plan, clientType string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if clientType == "" {
+		return diags
+	}
+	var oidcMeta, scopes types.Object
+	diags.Append(plan.GetAttribute(ctx, path.Root("oidc_client_metadata"), &oidcMeta)...)
+	diags.Append(plan.GetAttribute(ctx, path.Root("scopes"), &scopes)...)
+	if diags.HasError() {
+		return diags
+	}
+	in := appRuleInput{clientType: clientType}
+	if !scopes.IsNull() && !scopes.IsUnknown() {
+		if l, ok := scopes.Attributes()["allowed_scopes"].(types.List); ok {
+			in.allowedScopes, _ = knownStrings(ctx, l, &diags)
+		}
+	}
+	switch {
+	case oidcMeta.IsUnknown():
+		in.initiateLoginURISet = true
+	case !oidcMeta.IsNull():
+		if s, ok := oidcMeta.Attributes()["initiate_login_uri"].(types.String); ok {
+			if s.IsUnknown() || (!s.IsNull() && strings.TrimSpace(s.ValueString()) != "") {
+				in.initiateLoginURISet = true
+			}
+		}
+	}
+	validateInitiateLoginURI(in, true, &diags)
+	return diags
+}
+
 // isAbsoluteURL mirrors cidaas-go-base-lib tools.URLFORMAT: url.Parse succeeds and the URL has
-// both a scheme and a host.
 func isAbsoluteURL(v string) bool {
 	u, err := url.Parse(v)
 	return err == nil && u.Scheme != "" && u.Host != ""

@@ -163,6 +163,10 @@ resource "cidaas_app_configuration" "v4_full_app" {
     post_logout_redirect_uris = ["https://example.com/post-logout"]
   }
 
+  oidc_client_metadata = {
+    initiate_login_uri = "https://example.com/login"
+  }
+
   token_lifetimes = {
     access_token_lifetime_in_seconds  = 86400
     id_token_lifetime_in_seconds      = 86400
