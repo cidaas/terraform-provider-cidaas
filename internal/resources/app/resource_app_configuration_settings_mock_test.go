@@ -3,6 +3,7 @@ package app_test
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"testing"
 
 	acctest "github.com/Cidaas/terraform-provider-cidaas/internal/test"
@@ -14,6 +15,10 @@ import (
 // ownership_details, and client_auth_config on create (plan-time validation requires it); update
 // steps leave client_auth_config out on purpose to check that the value on the app is kept.
 func settingsConfig(baseURL, extra string) string {
+	oidc := ""
+	if !strings.Contains(extra, "oidc_client_metadata") {
+		oidc = "\n  oidc_client_metadata = { initiate_login_uri = \"https://app.example.com/login\" }"
+	}
 	return fmt.Sprintf(`
 provider "cidaas" {
   base_url       = %q
@@ -28,10 +33,10 @@ resource "cidaas_app_configuration" "test" {
   grant_types    = ["authorization_code"]
   response_types = ["code"]
   redirect_uris  = { redirect_uris = ["https://app.example.com/cb"] }
-  scopes         = { allowed_scopes = ["openid"] }
+  scopes         = { allowed_scopes = ["openid"] }%s
   %s
 }
-`, baseURL, extra)
+`, baseURL, oidc, extra)
 }
 
 const settingsOwnership = `
@@ -206,12 +211,12 @@ func TestAppConfigurationMock_ManagesAdditionalSettings(t *testing.T) {
   }
   jwe_enabled                 = false
   authorization_details_types = []
-  oidc_client_metadata        = { initiate_login_uri = "", client_uri = "", backchannel_logout_uri = "" }
+  oidc_client_metadata        = { initiate_login_uri = "https://app.example.com/login", client_uri = "", backchannel_logout_uri = "" }
   ciba_config                 = { backchannel_token_delivery_mode = "", backchannel_client_notification_endpoint = "" }`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					m.expectStoredJSON(id, "jwe_enabled", `false`),
 					m.expectStoredJSON(id, "authorizationDetailsTypes", `null`),
-					m.expectStoredJSON(id, "oidc_client_metadata", `{"backchannel_logout_session_required":true}`),
+					m.expectStoredJSON(id, "oidc_client_metadata", `{"initiate_login_uri":"https://app.example.com/login","backchannel_logout_session_required":true}`),
 					m.expectStoredJSON(id, "ciba_config", `{}`),
 					m.expectStoredJSON(id, "client_auth_config", `{"token_endpoint_auth_method":"client_secret_basic"}`),
 				),
