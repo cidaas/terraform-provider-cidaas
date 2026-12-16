@@ -13,14 +13,14 @@ resource "cidaas_user_groups" "sample" {
 resource "cidaas_group_verification_filter" "sample" {
   id              = "sample_verification_filter"
   description     = "Filter verifying user group and role access"
-  match_condition = "OR"
+  match_condition = "or"
 
   filters {
     group_id = "CIDAAS_ADMINS"
 
     role_filter {
       roles           = ["ADMIN"]
-      match_condition = "OR"
+      match_condition = "or"
     }
   }
 

@@ -83,9 +83,9 @@ var groupVerificationFilterSchema = schema.Schema{
 		},
 		"match_condition": schema.StringAttribute{
 			Required:            true,
-			MarkdownDescription: "Match condition for top-level filters. Must be either `AND` or `OR`.",
+			MarkdownDescription: "Match condition for top-level filters. Must be either `and` or `or`.",
 			Validators: []validator.String{
-				stringvalidator.OneOf("AND", "OR", "and", "or"),
+				stringvalidator.OneOf("and", "or"),
 			},
 		},
 		"created_at": schema.StringAttribute{
@@ -125,9 +125,9 @@ var groupVerificationFilterSchema = schema.Schema{
 							},
 							"match_condition": schema.StringAttribute{
 								Optional:            true,
-								MarkdownDescription: "Match condition for roles (`AND` or `OR`).",
+								MarkdownDescription: "Match condition for roles (`and` or `or`).",
 								Validators: []validator.String{
-									stringvalidator.OneOf("AND", "OR", "and", "or"),
+									stringvalidator.OneOf("and", "or"),
 								},
 							},
 						},
@@ -269,7 +269,7 @@ func groupVerificationFilterModelToAPI(ctx context.Context, m groupVerificationF
 			}
 			roleFilterWire = &cidaas.RoleVerificationFilterWire{
 				Roles:          roles,
-				MatchCondition: strings.ToLower(f.RoleFilter.MatchCondition.ValueString()),
+				MatchCondition: f.RoleFilter.MatchCondition.ValueString(),
 			}
 		}
 
@@ -283,7 +283,7 @@ func groupVerificationFilterModelToAPI(ctx context.Context, m groupVerificationF
 	return cidaas.GroupVerificationRequestModel{
 		ID:             strings.ToLower(m.ID.ValueString()),
 		Description:    m.Description.ValueString(),
-		MatchCondition: strings.ToLower(m.MatchCondition.ValueString()),
+		MatchCondition: m.MatchCondition.ValueString(),
 		Filters:        filtersWire,
 	}
 }
