@@ -407,8 +407,8 @@ func (r *appConfigurationResource) Schema(_ context.Context, _ resource.SchemaRe
 							"generates a client secret on create, exposed as `client_secret` / `client_secrets`. Use `none` for public " +
 							"clients (no secret; required for `SAML_SP`). `private_key_jwt` and `self_signed_tls_client_auth` need " +
 							"`jwks_uri` or `jwks`, and `tls_client_auth` needs `mtls.identifier`. " +
-							"Switching a confidential app to `none` is rejected by app-srv while the app still has client secrets " +
-							"(\"remove client_secrets\"): delete them in the Admin UI or via the app-srv secrets API first. " +
+							"Switching an app to `none` deletes its existing client secrets before the update and shows a warning with the number removed, " +
+							"because app-srv rejects a public client that still has client secrets. " +
 							"When omitted, the value on the app is kept (app-srv v2.14.0+ sets a default on create).",
 						Validators: []validator.String{
 							stringvalidator.OneOf("none", "client_secret_basic", "client_secret_post", "client_secret_jwt",
