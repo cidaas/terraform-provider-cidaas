@@ -443,7 +443,9 @@ func (r *appConfigurationResource) ModifyPlan(ctx context.Context, req resource.
 		resp.Diagnostics.Append(requiredOnCreate(in)...)
 		return
 	}
-	resp.Diagnostics.Append(validateInitiateLoginURIOnUpdate(ctx, req.Plan, in.clientType)...)
+	if !req.Plan.Raw.Equal(req.State.Raw) {
+		resp.Diagnostics.Append(validateInitiateLoginURIOnUpdate(ctx, req.Plan, in.clientType)...)
+	}
 	var standard types.String
 	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("oauth_standard"), &standard)...)
 	if standard.ValueString() == "OAuth2.1" {

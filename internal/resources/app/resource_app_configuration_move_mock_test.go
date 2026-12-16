@@ -689,3 +689,31 @@ func TestAppConfigurationMock_MoveFromLegacyApp_SecretRuleMatchesLegacy(t *testi
 		})
 	}
 }
+
+// TestAppConfigurationMock_MoveWithoutInitiateLoginURI verifies that moving a legacy web/SPA app
+// that has no initiate_login_uri still produces an empty plan, while a real update without it fails
+// at plan time.
+func TestAppConfigurationMock_MoveWithoutInitiateLoginURI(t *testing.T) {
+	m, server := newMockAppConfigurationAPI(t)
+	legacyNoURI := strings.Replace(legacyAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+		`  initiate_login_uri         = "https://example.com/login"`+"\n", "", 1)
+	movedNoURI := strings.Replace(movedAppConfig(server.URL, "SINGLE_PAGE", "none", ""),
+		`  oidc_client_metadata = { initiate_login_uri = "https://example.com/login" }`+"\n", "", 1)
+	updatedNoURI := strings.Replace(movedNoURI, `client_name    = "moved-app"`, `client_name    = "moved-app-updated"`, 1)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: legacyNoURI},
+			{
+				Config:           movedNoURI,
+				ConfigPlanChecks: movedEmptyPlan,
+				Check:            noNewApp(m),
+			},
+			{
+				Config:      updatedNoURI,
+				ExpectError: regexp.MustCompile(`Missing required initiate_login_uri for SINGLE_PAGE`),
+			},
+		},
+	})
+}
