@@ -374,9 +374,10 @@ type SigningKeyConfig struct {
 
 // AppConfigurationResponse is the standard {success,status,data} envelope.
 type AppConfigurationResponse struct {
-	Success bool                  `json:"success"`
-	Status  int                   `json:"status"`
-	Data    AppConfigurationModel `json:"data"`
+	Success              bool                  `json:"success"`
+	Status               int                   `json:"status"`
+	Data                 AppConfigurationModel `json:"data"`
+	RemovedClientSecrets int                   `json:"-"`
 }
 
 // Create POSTs /app-srv/apps/. app-srv v2.11.0+ generates a client secret for secret-based auth
@@ -449,8 +450,28 @@ func (s *AppConfigurationService) Update(ctx context.Context, clientID string, m
 		return nil, err
 	}
 
+	// app-srv rejects public clients (token_endpoint_auth_method = "none") that still carry
+	// client_secrets (APP10015). Remove existing secrets before PUT when switching to "none".
+	var removedSecrets int
+	if tokenEndpointAuthMethod(model) == AuthMethodNone && hasClientSecrets(current) {
+		secretIDs, idErr := clientSecretIDs(current)
+		if idErr != nil {
+			return nil, fmt.Errorf("remove client secrets for public client: %w", idErr)
+		}
+		for _, secretID := range secretIDs {
+			if delErr := s.DeleteSecret(ctx, clientID, secretID); delErr != nil {
+				return nil, fmt.Errorf("remove client secret %s for public client: %w", secretID, delErr)
+			}
+			removedSecrets++
+		}
+	}
+
 	out, err := s.put(ctx, endpoint, body)
-	if err == nil || !IsMissingClientSecretError(err) || hasClientSecrets(current) ||
+	if err == nil {
+		out.RemovedClientSecrets = removedSecrets
+		return out, nil
+	}
+	if !IsMissingClientSecretError(err) || hasClientSecrets(current) ||
 		!RequiresClientSecret(tokenEndpointAuthMethod(model)) {
 		return out, err
 	}
@@ -499,6 +520,21 @@ func (s *AppConfigurationService) getRaw(ctx context.Context, endpoint string) (
 func hasClientSecrets(app map[string]any) bool {
 	secrets, _ := app["client_secrets"].([]any)
 	return len(secrets) > 0
+}
+
+// clientSecretIDs extracts all secret_id values from the raw app's client_secrets slice.
+func clientSecretIDs(app map[string]any) ([]string, error) {
+	secrets, _ := app["client_secrets"].([]any)
+	ids := make([]string, 0, len(secrets))
+	for _, raw := range secrets {
+		entry, _ := raw.(map[string]any)
+		id, _ := entry["secret_id"].(string)
+		if id == "" {
+			return nil, fmt.Errorf("existing client_secret has no secret_id; remove it in the Admin UI")
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // Delete DELETEs /app-srv/apps/{clientID}.

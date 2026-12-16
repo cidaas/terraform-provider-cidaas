@@ -722,6 +722,13 @@ func (r *appConfigurationResource) Update(ctx context.Context, req resource.Upda
 		resp.Diagnostics.AddError("Update app configuration failed", err.Error())
 		return
 	}
+	if res.RemovedClientSecrets > 0 {
+		resp.Diagnostics.AddWarning(
+			"Client secrets removed for public client",
+			fmt.Sprintf("Removed %d existing client secret(s) from app %s because client_auth_config.token_endpoint_auth_method is %q (public client).",
+				res.RemovedClientSecrets, plan.ClientID.ValueString(), client.AuthMethodNone),
+		)
+	}
 	state, diags := flattenAppConfiguration(res.Data)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
