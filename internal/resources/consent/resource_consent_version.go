@@ -330,17 +330,10 @@ func (r *ConsentVersionResource) Read(ctx context.Context, req resource.ReadRequ
 		return
 	}
 
-	if res.Success && res.Status == http.StatusOK && len(res.Data) == 0 {
-		tflog.Error(ctx, "no consent versions found for consent ID", util.H{
-			"consent_id": state.ConsentID.ValueString(),
-			"status":     res.Status,
-		})
-		resp.Diagnostics.AddError("Invalid consent_id", fmt.Sprintf("No consent version found for the provided consent_id %+v", state.ConsentID.String()))
-		return
-	}
-
 	tflog.Debug(ctx, "processing consent versions")
 
+	// An empty list means the version (and usually its consent) no longer exists in cidaas. Handle
+	// it like a missing version below (removed from state, re-created by the plan).
 	isAvailable := false
 	if len(res.Data) > 0 {
 		for _, version := range res.Data {
@@ -352,6 +345,21 @@ func (r *ConsentVersionResource) Read(ctx context.Context, req resource.ReadRequ
 				break
 			}
 		}
+	}
+
+	// Checked before the locale lookups: GET locale of a missing version returns 204, which would
+	// otherwise fail the read first.
+	if !isAvailable {
+		tflog.Warn(ctx, "consent version not found, removing from state", util.H{
+			"consent_version_id": state.ID.ValueString(),
+			"consent_id":         state.ConsentID.ValueString(),
+		})
+		resp.State.RemoveResource(ctx)
+		resp.Diagnostics.AddWarning(
+			"Consent Version not found, will be re-created",
+			fmt.Sprintf("Consent Version with ID %s no longer exists for consent_id %s and is removed from the state. Terraform plans to create it again.", state.ID.String(), state.ConsentID.String()),
+		)
+		return
 	}
 
 	var diag diag.Diagnostics
@@ -425,18 +433,6 @@ func (r *ConsentVersionResource) Read(ctx context.Context, req resource.ReadRequ
 		return
 	}
 	tflog.Debug(ctx, "successfully processed all consent locales data")
-
-	if !isAvailable {
-		tflog.Error(ctx, "consent version not found", util.H{
-			"consent_version_id": state.ID.ValueString(),
-			"consent_id":         state.ConsentID.ValueString(),
-		})
-		resp.Diagnostics.AddError(
-			"Consent Version not found",
-			fmt.Sprintf("Consent Version with ID %s not found for the provided consent_id %s", state.ID.String(), state.ConsentID.String()),
-		)
-		return
-	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 	if resp.Diagnostics.HasError() {

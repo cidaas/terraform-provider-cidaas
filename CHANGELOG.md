@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.7]
+
+### Fixed
+
+- **`cidaas_consent` / `cidaas_consent_version`: consents deleted outside Terraform no longer abort the run.** If a consent (or consent version) is missing in cidaas, refresh used to fail with "Consent not found" / "Consent Version not found" (and "Invalid consent_id" when the consent had no versions left), so `plan` and `apply` stopped before anything was planned. The resource is now removed from state with a warning, and the plan creates it again. Note: re-created consent versions are new versions, so users may have to accept them again. An invalid `consent_group_id` is still an error.
+
 ## [4.1.6]
 
 ### Added
